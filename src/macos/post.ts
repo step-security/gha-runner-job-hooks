@@ -3,6 +3,7 @@ import * as fs from "fs";
 import { logInfo, logWarning, waitForFile } from "../lib/common";
 import { Config } from "../lib/config";
 import { readJsonFile, removeFileIfExists } from "../lib/files";
+import { cleanupSecureRegistry } from "../lib/secure-registry";
 import { fetchAndAppendSummary, SummaryOutcome } from "../lib/summary";
 
 const JOB_DONE_TIMEOUT_SECONDS = 10;
@@ -49,6 +50,8 @@ export async function runMacOSPostJobHook(): Promise<void> {
   }
 
   cleanupJobFiles();
+
+  await cleanupSecureRegistry();
 
   logInfo("POST-JOB HOOK: Completed successfully");
 }

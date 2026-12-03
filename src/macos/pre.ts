@@ -11,6 +11,7 @@ import {
   waitForFile,
 } from "../lib/common";
 import { Config } from "../lib/config";
+import { setupSecureRegistry } from "../lib/secure-registry";
 import { getGithubRunContext } from "../lib/github-context";
 import { readJsonFile, removeFileIfExists, writeJsonFile } from "../lib/files";
 import {
@@ -52,6 +53,8 @@ export async function runMacOSPreJobHook(): Promise<void> {
 
   handleBlockedRunPolicyEvaluation(result.runPolicyEvaluation);
   clearPolicyApplicationFiles();
+  const secureRegistryEnabled =
+    result.status === "found" && result.config.secureRegistryEnabled === true;
 
   if (result.status === "found" && result.config.policyName !== "") {
     logInfo(
@@ -99,6 +102,12 @@ export async function runMacOSPreJobHook(): Promise<void> {
       `Block mode policy enforcement timed out after ${POLICY_APPLIED_TIMEOUT_SECONDS}s; continuing`,
     );
   }
+
+  await setupSecureRegistry({
+    enabled: secureRegistryEnabled,
+    correlationId,
+    apiKey,
+  });
 
   logInfo("PRE-JOB HOOK: Completed successfully");
 }

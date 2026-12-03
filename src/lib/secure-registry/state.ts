@@ -3,6 +3,15 @@ import * as path from "path";
 
 export const NPMRC_NAME = "stepsecurity-sr.npmrc";
 const STATE_NAME = ".stepsecurity-sr-state.json";
+const WINDOWS_DIR = "stepsecurity-sr";
+
+// Where the job's npm config and state live.
+export function secureRegistryDir(
+  runnerTemp: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === "win32" ? path.join(runnerTemp, WINDOWS_DIR) : runnerTemp;
+}
 
 export type SecureRegistryState = {
   token: string;

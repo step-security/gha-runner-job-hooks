@@ -128,6 +128,7 @@ export const Config = {
 
     files: {
       agentJson: `${windowsRoot}\\agent.json`,
+      agentConfig: `${windowsRoot}\\config.json`,
       agentStatus: `${windowsRoot}\\agent.status`,
       agentDone: `${windowsRoot}\\done.json`,
       agentLog: `${windowsRoot}\\agent.log`,

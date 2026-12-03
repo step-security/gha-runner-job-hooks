@@ -11,6 +11,7 @@ export async function runK8sPostJobHook(): Promise<void> {
   const scopedOwner = resolveK8sScopedOwner(ctx.owner);
   if (scopedOwner === null) {
     logInfo("Kubernetes post-hook skipped the job summary");
+    await cleanupSecureRegistry();
     return;
   }
 

@@ -96,6 +96,7 @@ export function mergeNpmrc(source: string, opts: MergeOptions): string {
 export function npmGlobalConfigPath(
   env: NodeJS.ProcessEnv,
   execPath: string,
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const fromEnv = findEnv(env, "npm_config_globalconfig");
   if (fromEnv) {
@@ -104,6 +105,11 @@ export function npmGlobalConfigPath(
   const prefix = findEnv(env, "npm_config_prefix");
   if (prefix) {
     return path.join(prefix.value, "etc", "npmrc");
+  }
+  if (platform === "win32") {
+    return env.APPDATA
+      ? path.win32.join(env.APPDATA, "npm", "etc", "npmrc")
+      : undefined;
   }
   if (!execPath) {
     return undefined;

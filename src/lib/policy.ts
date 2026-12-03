@@ -31,6 +31,7 @@ export type PolicyStoreConfig = {
   allowedEndpoints: string;
   deniedEndpoints: string;
   egressPolicy: string;
+  secureRegistryEnabled?: boolean;
 };
 
 export type PolicyStoreFetchResult =
@@ -239,6 +240,7 @@ type PolicyStoreResponse = {
   allowed_endpoints?: unknown;
   denied_endpoints?: unknown;
   egress_policy?: unknown;
+  secure_registry?: { enabled?: unknown } | null;
   run_policy_evaluation?: unknown;
 };
 
@@ -259,6 +261,7 @@ function parsePolicyStoreConfig(body: string): PolicyStoreConfig | null {
       response.egress_policy.trim().length > 0
         ? response.egress_policy.trim()
         : "audit",
+    secureRegistryEnabled: response.secure_registry?.enabled === true,
   };
 }
 

@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { randomUUID } from "crypto";
 
 import { logInfo, waitForFile } from "../lib/common";
@@ -9,12 +11,19 @@ import {
   removeFileIfExists,
   removeStaleFiles,
 } from "../lib/files";
+import { readAgentApiKey } from "../lib/agent-json";
 import { getGithubRunContext } from "../lib/github-context";
 import { emitWindowsMarker } from "../lib/markers";
+import { NO_POLICY, resolveWindowsScopedOwner } from "./scope";
 import {
   fetchWorkflowPolicyCheck,
   handleBlockedRunPolicyEvaluation,
 } from "../lib/policy";
+import {
+  cleanupSecureRegistry,
+  setupSecureRegistry,
+} from "../lib/secure-registry";
+import { fetchAndAppendSummary } from "../lib/summary";
 
 const READY_TIMEOUT_SECONDS = 60;
 
@@ -30,23 +39,28 @@ export async function runSelfHostedPreHook(): Promise<void> {
 
   const correlationId = randomUUID();
 
-  const { hasPolicy, runPolicyEvaluation } = await fetchWorkflowPolicyCheck(
-    {
-      owner: ctx.owner,
-      repo: ctx.repo,
-      workflow: ctx.workflow,
-      runId: ctx.runId,
-      correlationId,
-    },
-    // Invoke-RestMethod -TimeoutSec 5 (no retry)
-    { timeoutMs: 5000, maxAttempts: 1, retryDelayMs: 1000 },
-    { windowsErrorStyle: true },
-  );
+  const scopedOwner = resolveWindowsScopedOwner(ctx.owner);
+  const { hasPolicy, secureRegistryEnabled, runPolicyEvaluation } =
+    scopedOwner === null
+      ? NO_POLICY
+      : await fetchWorkflowPolicyCheck(
+          {
+            owner: scopedOwner,
+            repo: ctx.repo,
+            workflow: ctx.workflow,
+            runId: ctx.runId,
+            correlationId,
+          },
+          // Invoke-RestMethod -TimeoutSec 5 (no retry)
+          { timeoutMs: 5000, maxAttempts: 1, retryDelayMs: 1000 },
+          { windowsErrorStyle: true },
+        );
 
   handleBlockedRunPolicyEvaluation(runPolicyEvaluation);
   logInfo(
     `Generated job correlationId for self-hosted agent: ${correlationId}`,
   );
+  writeJobCorrelationId(correlationId);
 
   const encoded = toBase64Utf8(
     `${ctx.githubRepository}/${ctx.workflow}/${ctx.runId}|${correlationId}`,
@@ -72,6 +86,12 @@ export async function runSelfHostedPreHook(): Promise<void> {
     logInfo("No policy configured from Policy Store");
   }
 
+  await setupSecureRegistry({
+    enabled: secureRegistryEnabled,
+    correlationId,
+    apiKey: readAgentApiKey(Config.windows.files.agentConfig),
+  });
+
   logInfo("PRE-JOB HOOK: Completed successfully");
 }
 
@@ -95,5 +115,61 @@ export async function runSelfHostedPostHook(): Promise<void> {
     );
   }
 
+  const correlationId = readJobCorrelationId();
+  const scopedOwner = correlationId
+    ? resolveWindowsScopedOwner(getGithubRunContext().owner)
+    : null;
+  if (correlationId && scopedOwner !== null) {
+    const outcome = await fetchAndAppendSummary(
+      {
+        correlationId,
+        environment: "SelfHostedVM",
+        includeTimeRange: true,
+        owner: scopedOwner,
+      },
+      Config.hooks.retry,
+    );
+    logInfo(
+      outcome.status === "written"
+        ? "Summary added to job output"
+        : `No summary added (HTTP ${outcome.httpStatus || ""})`,
+    );
+  }
+
+  await cleanupSecureRegistry();
+
   printFileGroup(Config.windows.files.agentLog, AGENT_LOG_GROUP);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const JOB_FILE = ".stepsecurity-job";
+
+function writeJobCorrelationId(correlationId: string): void {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if (!runnerTemp) {
+    return;
+  }
+  try {
+    fs.writeFileSync(path.join(runnerTemp, JOB_FILE), correlationId, "utf8");
+  } catch {
+    // Best effort.
+  }
+}
+
+function readJobCorrelationId(): string {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if (!runnerTemp) {
+    return "";
+  }
+  try {
+    const value = fs
+      .readFileSync(path.join(runnerTemp, JOB_FILE), "utf8")
+      .trim();
+    return /^[0-9a-f-]{36}$/i.test(value) ? value : "";
+  } catch {
+    return "";
+  }
 }

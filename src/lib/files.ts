@@ -8,7 +8,8 @@ export function readJsonFile(filePath: string): Record<string, unknown> | null {
   }
 
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
+    const text = fs.readFileSync(filePath, "utf8").replace(/^﻿/, "");
+    return JSON.parse(text) as Record<
       string,
       unknown
     >;

@@ -5,7 +5,13 @@ import { logInfo, sleep } from "../common";
 import { Config } from "../config";
 import { appendSummaryMarkdown } from "../summary";
 import { fetchRunSummary, revokeSession } from "./session";
-import { NPMRC_NAME, readState, removeQuietly, removeState } from "./state";
+import {
+  NPMRC_NAME,
+  readState,
+  removeQuietly,
+  removeState,
+  secureRegistryDir,
+} from "./state";
 
 export type CleanupOptions = {
   env?: NodeJS.ProcessEnv;
@@ -24,25 +30,29 @@ export async function cleanupSecureRegistry(
     return;
   }
 
-  removeQuietly(path.join(runnerTemp, NPMRC_NAME));
+  const dir = secureRegistryDir(runnerTemp);
+  removeQuietly(path.join(dir, NPMRC_NAME));
 
-  const state = readState(runnerTemp);
-  if (!state) {
-    return;
+  const state = readState(dir);
+  if (state) {
+    const baseUrl = options.apiBaseUrl ?? Config.api.baseUrl;
+    try {
+      await appendRunSummary(baseUrl, state.token);
+    } catch (error) {
+      logInfo(`${LOG} could not read the run summary (${errorMessage(error)})`);
+    }
+
+    try {
+      await revokeSession(baseUrl, state.token, Config.hooks.retry);
+    } catch {}
   }
 
-  const baseUrl = options.apiBaseUrl ?? Config.api.baseUrl;
-  try {
-    await appendRunSummary(baseUrl, state.token);
-  } catch (error) {
-    logInfo(`${LOG} could not read the run summary (${errorMessage(error)})`);
+  removeState(dir);
+  if (dir !== runnerTemp) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
   }
-
-  try {
-    await revokeSession(baseUrl, state.token, Config.hooks.retry);
-  } catch {}
-
-  removeState(runnerTemp);
 }
 
 // ---------------------------------------------------------------------------

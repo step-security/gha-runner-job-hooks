@@ -229,9 +229,18 @@ describe("npmGlobalConfigPath", () => {
     },
     { name: "nothing known", env: {}, execPath: "", want: undefined },
   ];
+  test("Windows uses the npm prefix under APPDATA", () =>
+    assert.equal(
+      npmGlobalConfigPath(
+        { APPDATA: "C:\\Users\\r\\AppData\\Roaming" },
+        "C:\\Program Files\\nodejs\\node.exe",
+        "win32",
+      ),
+      "C:\\Users\\r\\AppData\\Roaming\\npm\\etc\\npmrc",
+    ));
   for (const c of cases) {
     test(c.name, () =>
-      assert.equal(npmGlobalConfigPath(c.env, c.execPath), c.want),
+      assert.equal(npmGlobalConfigPath(c.env, c.execPath, "linux"), c.want),
     );
   }
 });
