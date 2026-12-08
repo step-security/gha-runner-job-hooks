@@ -11,10 +11,12 @@ export type GithubRunContext = {
   workspace: string;
 };
 
-// Turn "octo/repo/.github/workflows/build.yml@refs/heads/main" into "build.yml",
-// matching the sed expression used by the shell hooks.
+// Turn "octo/repo/.github/workflows/build.yml@refs/heads/main" into "build.yml".
+// The ref part after the first "@" may itself contain "@" (e.g. tag
+// "pkg/name@1.2.3"), so anchor on the workflows directory and stop at the first
+// "@" instead of the last one.
 function parseWorkflowName(workflowRef: string): string {
-  return workflowRef.replace(/.*\/([^@]*)@.*/, "$1");
+  return workflowRef.replace(/^[^@]*\/\.github\/workflows\/([^@]+)@.*/, "$1");
 }
 
 export function getGithubRunContext(): GithubRunContext {
