@@ -40,6 +40,7 @@ export const Config = {
     customer: process.env.STEP_CUSTOMER || "",
     serverName: process.env.STEP_SERVER_NAME || "",
     apiKey: process.env.STEP_API_KEY || "",
+    autoUpdate: readBooleanEnv("STEP_AGENT_AUTO_UPDATE", false),
     // The agent tar is baked into the VM image under the agent root, so the
     // hooks install it from there instead of downloading the latest release.
     baked: readBooleanEnv("STEP_AGENT_BAKED", false),
@@ -129,6 +130,7 @@ export const Config = {
     files: {
       agentJson: `${windowsRoot}\\agent.json`,
       agentConfig: `${windowsRoot}\\config.json`,
+      agentBinary: `${windowsRoot}\\agent.exe`,
       agentStatus: `${windowsRoot}\\agent.status`,
       agentDone: `${windowsRoot}\\done.json`,
       agentLog: `${windowsRoot}\\agent.log`,

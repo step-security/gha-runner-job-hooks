@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import { randomUUID } from "crypto";
 
 import {
@@ -12,6 +13,7 @@ import {
   AGENT_LOG_GROUP,
   printFileGroup,
   printFileRaw,
+  removeFileIfExists,
   writeJsonFile,
 } from "../lib/files";
 import {
@@ -27,10 +29,20 @@ import {
   PolicyStoreConfig,
 } from "../lib/policy";
 import { fetchAndAppendSummary } from "../lib/summary";
+import { stopJobForAgentUpdate } from "../lib/target-version";
 import { AgentKind, installAgent, startAgent } from "./install";
 import { isCodeBuild } from "./runtime";
-import { writePostEvent } from "./service";
+import { restartAgentService, stopAgentService, writePostEvent } from "./service";
 import { logLinuxSummaryOutcome } from "./vm";
+import {
+  cleanupLinuxAgentUpdate,
+  fetchEnrolledLinuxTarget,
+  installLinuxAgentTarget,
+  linuxAgentAutoUpdateEnabled,
+  logLinuxAgentAutoUpdateStatus,
+  rollbackLinuxAgentUpdate,
+  waitForLinuxAgentReady,
+} from "./auto-update";
 
 // ---------------------------------------------------------------------------
 // Linux hooks for ephemeral GHES / CodeBuild VMs, where the hooks own the agent
@@ -41,10 +53,14 @@ import { logLinuxSummaryOutcome } from "./vm";
 // ---------------------------------------------------------------------------
 
 export async function runManagedPreHook(): Promise<void> {
+  logLinuxAgentAutoUpdateStatus();
   const ctx = getGithubRunContext();
   const kind: AgentKind = isCodeBuild() ? "bravo" : "default";
 
   if (!hasRequiredInputs()) {
+    if (Config.agent.autoUpdate) {
+      stopJobForAgentUpdate("the managed runner is missing required agent configuration");
+    }
     return;
   }
 
@@ -72,24 +88,24 @@ export async function runManagedPreHook(): Promise<void> {
     logInfo("No policy configured from policy store");
   }
 
-  logInfo(`Installing ${kind} agent...`);
-  if (!(await installAgent(kind))) {
-    return;
-  }
-
-  writeAgentJson(ctx, correlationId, policy);
-
-  logInfo("Starting agent...");
-  startAgent(kind);
-
-  logInfo(`Waiting for ${Config.linux.files.agentStatus}...`);
-  const ready = await waitForFile(Config.linux.files.agentStatus, 30, 300);
-  if (ready) {
-    logInfo("Agent initialized successfully");
-    printFileRaw(Config.linux.files.agentStatus);
+  if (Config.agent.autoUpdate) {
+    await startEnrolledManagedAgent(kind, ctx, correlationId, policy);
   } else {
-    logWarning("Agent initialization timed out");
-    printFileGroup(Config.linux.files.agentLog, AGENT_LOG_GROUP);
+    logInfo(`Installing ${kind} agent...`);
+    if (!(await installAgent(kind, { source: "legacy" }))) return;
+
+    writeAgentJson(ctx, correlationId, policy);
+    logInfo("Starting agent...");
+    startAgent(kind);
+
+    logInfo(`Waiting for ${Config.linux.files.agentStatus}...`);
+    if (await waitForFile(Config.linux.files.agentStatus, 30, 300)) {
+      logInfo("Agent initialized successfully");
+      printFileRaw(Config.linux.files.agentStatus);
+    } else {
+      logWarning("Agent initialization timed out");
+      printFileGroup(Config.linux.files.agentLog, AGENT_LOG_GROUP);
+    }
   }
 
   printInsightsUrl(ctx);
@@ -142,6 +158,76 @@ export async function runManagedPostHook(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+async function startEnrolledManagedAgent(
+  kind: AgentKind,
+  ctx: GithubRunContext,
+  correlationId: string,
+  policy: PolicyStoreConfig | null,
+): Promise<void> {
+  const binary = Config.linux.files.agentBinary;
+  const hasExistingAgent = fs.existsSync(binary);
+  const target = await fetchEnrolledLinuxTarget(kind, ctx.owner, Config.agent.apiKey);
+
+  // Do not replace the executable if the job configuration cannot be written.
+  try {
+    fs.mkdirSync(Config.linux.root, { recursive: true });
+    writeAgentJson(ctx, correlationId, policy);
+  } catch {
+    stopJobForAgentUpdate("the managed agent configuration could not be written");
+  }
+
+  const result = target
+    ? await installLinuxAgentTarget(kind, target, !hasExistingAgent)
+    : null;
+  if (!result?.installed && !hasExistingAgent && !(await tryBakedFallback(kind))) {
+    stopJobForAgentUpdate("no update target, installed agent, or verified baked agent is available");
+  }
+
+  let child: ReturnType<typeof startAgent>;
+  const start = () => {
+    if (kind === "default" && hasExistingAgent) restartAgentService();
+    else child = startAgent(kind);
+  };
+  const stop = () => {
+    if (kind === "default") stopAgentService();
+    else if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+  };
+
+  removeFileIfExists(Config.linux.files.agentStatus);
+  logInfo("Starting agent...");
+  start();
+  const waitForReady = () => waitForLinuxAgentReady(30, 300);
+  if (await waitForReady()) {
+    cleanupLinuxAgentUpdate(result?.update ?? null);
+    logInfo("Agent initialized successfully");
+    return;
+  }
+
+  logWarning("Agent initialization timed out");
+  printFileGroup(Config.linux.files.agentLog, AGENT_LOG_GROUP);
+  if (await rollbackLinuxAgentUpdate(result?.update ?? null, stop, start, waitForReady)) {
+    return;
+  }
+  if (!hasExistingAgent) {
+    stop();
+    removeFileIfExists(binary);
+  }
+  stopJobForAgentUpdate("neither the selected agent nor a previous agent became ready");
+}
+
+async function tryBakedFallback(kind: AgentKind): Promise<boolean> {
+  if (!Config.agent.baked || !linuxAgentAutoUpdateEnabled()) return false;
+  try {
+    return await installAgent(kind, { source: "baked-fallback" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logWarning(`Baked agent fallback installation failed: ${message}`);
+    return false;
+  }
+}
 
 function hasRequiredInputs(): boolean {
   const { customer, serverName, apiKey } = Config.agent;
