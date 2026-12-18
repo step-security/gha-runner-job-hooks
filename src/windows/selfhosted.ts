@@ -27,6 +27,8 @@ import {
   setupSecureRegistry,
 } from "../lib/secure-registry";
 import { fetchAndAppendSummary } from "../lib/summary";
+import { stopJobForAgentUpdate } from "../lib/target-version";
+import { updateWindowsAgentBeforeJob, windowsAgentAutoUpdateEnabled } from "./auto-update";
 
 const READY_TIMEOUT_SECONDS = 60;
 
@@ -60,25 +62,39 @@ export async function runSelfHostedPreHook(): Promise<void> {
         );
 
   handleBlockedRunPolicyEvaluation(runPolicyEvaluation);
+
   logInfo(
     `Generated job correlationId for self-hosted agent: ${correlationId}`,
   );
   writeJobCorrelationId(correlationId);
 
-  emitWindowsMarker(
-    prejobPolicySignal(
-      scopedOwner ?? ctx.owner,
-      ctx.repo,
-      ctx.workflow,
-      ctx.runId,
-      correlationId,
-    ),
+  const marker = prejobPolicySignal(
+    scopedOwner ?? ctx.owner,
+    ctx.repo,
+    ctx.workflow,
+    ctx.runId,
+    correlationId,
   );
-
   const readyFile = Config.windows.files.ready(correlationId);
-  const enforced = await waitForFile(readyFile, READY_TIMEOUT_SECONDS, 1000);
-  if (enforced) {
+  const signalAndWait = async () => {
     removeFileIfExists(readyFile);
+    emitWindowsMarker(marker);
+    const ready = await waitForFile(readyFile, READY_TIMEOUT_SECONDS, 1000);
+    if (ready) removeFileIfExists(readyFile);
+    return ready;
+  };
+
+  const updated = await updateWindowsAgentBeforeJob(
+    ctx.owner,
+    readAgentApiKey(Config.windows.files.agentConfig),
+    "service-running",
+    signalAndWait,
+  );
+  // A successful update already acknowledged the marker. After rollback,
+  // send it again so the restored agent can handle this job.
+  const enforced = updated || (await signalAndWait());
+  if (!enforced && windowsAgentAutoUpdateEnabled()) {
+    stopJobForAgentUpdate("the configured agent service did not acknowledge the job");
   }
 
   if (hasPolicy) {

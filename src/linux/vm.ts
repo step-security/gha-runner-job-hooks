@@ -34,6 +34,14 @@ import {
   restartAgentService,
   stopAgentService,
 } from "./service";
+import { stopJobForAgentUpdate } from "../lib/target-version";
+import {
+  cleanupLinuxAgentUpdate,
+  linuxAgentAutoUpdateEnabled,
+  rollbackLinuxAgentUpdate,
+  updatePreinstalledLinuxAgent,
+  waitForLinuxAgentReady,
+} from "./auto-update";
 
 // ---------------------------------------------------------------------------
 // Pre-job hooks
@@ -56,6 +64,13 @@ export async function runPersistentPreHook(): Promise<void> {
     await fetchWorkflowPolicyCheck(policyParams, Config.hooks.retry);
 
   handleBlockedRunPolicyEvaluation(runPolicyEvaluation);
+
+  const agentUpdate = await updatePreinstalledLinuxAgent(
+    "bravo",
+    ctx.owner,
+    readAgentApiKey(Config.linux.files.agentJson),
+  );
+
   logInfo(
     `Generated job correlationId for self-hosted agent: ${correlationId}`,
   );
@@ -80,11 +95,23 @@ export async function runPersistentPreHook(): Promise<void> {
   restartAgentService();
 
   logInfo(`Waiting for ${Config.linux.files.agentStatus}...`);
-  const ready = await waitForFile(Config.linux.files.agentStatus, 5, 1000);
+  const autoUpdate = linuxAgentAutoUpdateEnabled();
+  const ready = autoUpdate
+    ? await waitForLinuxAgentReady(5, 1000)
+    : await waitForFile(Config.linux.files.agentStatus, 5, 1000);
   if (ready) {
     logInfo("agent.status is available");
+    cleanupLinuxAgentUpdate(agentUpdate);
   } else {
     logWarning(`${Config.linux.files.agentStatus} did not appear before timeout`);
+    if (autoUpdate && !(await rollbackLinuxAgentUpdate(
+      agentUpdate,
+      stopAgentService,
+      restartAgentService,
+      () => waitForLinuxAgentReady(5, 1000),
+    ))) {
+      stopJobForAgentUpdate("the configured agent service did not initialize");
+    }
   }
 
   await setupVmSecureRegistry(secureRegistryEnabled, correlationId);

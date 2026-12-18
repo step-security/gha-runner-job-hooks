@@ -10,8 +10,12 @@ import {
 } from "../lib/common";
 import { Config } from "../lib/config";
 import { toBase64Utf8 } from "../lib/encoding";
-import { fillAgentPlaceholders, readCorrelationId } from "../lib/agent-json";
-import { AGENT_LOG_GROUP, printFileGroup, printFileRaw } from "../lib/files";
+import {
+  fillAgentPlaceholders,
+  readAgentApiKey,
+  readCorrelationId,
+} from "../lib/agent-json";
+import { AGENT_LOG_GROUP, printFileGroup, printFileRaw, removeFileIfExists } from "../lib/files";
 import { getGithubRunContext } from "../lib/github-context";
 import { emitLinuxMarker } from "../lib/markers";
 import {
@@ -19,7 +23,15 @@ import {
   handleBlockedRunPolicyEvaluation,
 } from "../lib/policy";
 import { fetchAndAppendSummary, SummaryOutcome } from "../lib/summary";
-import { startAgentService, writePostEvent } from "./service";
+import { stopJobForAgentUpdate } from "../lib/target-version";
+import { restartAgentService, startAgentService, stopAgentService, writePostEvent } from "./service";
+import {
+  cleanupLinuxAgentUpdate,
+  linuxAgentAutoUpdateEnabled,
+  rollbackLinuxAgentUpdate,
+  updatePreinstalledLinuxAgent,
+  waitForLinuxAgentReady,
+} from "./auto-update";
 
 // ---------------------------------------------------------------------------
 // Linux GitHub-hosted custom-VM hooks. The agent is baked into a custom image
@@ -41,19 +53,43 @@ export async function runCustomVmPreHook(): Promise<void> {
     runId: ctx.runId,
   });
 
+  const agentUpdate = await updatePreinstalledLinuxAgent(
+    "default",
+    ctx.owner,
+    readAgentApiKey(Config.linux.files.agentJson),
+    stopAgentService,
+  );
+
   logInfo("Starting agent service...");
-  startAgentService();
+  const autoUpdate = linuxAgentAutoUpdateEnabled();
+  if (autoUpdate) {
+    removeFileIfExists(Config.linux.files.agentStatus);
+    restartAgentService();
+  } else {
+    startAgentService();
+  }
 
   logInfo("Waiting for agent to initialize...");
-  const initialized = await waitForFile(Config.linux.files.agentStatus, 30, 300);
+  const initialized = autoUpdate
+    ? await waitForLinuxAgentReady(30, 300)
+    : await waitForFile(Config.linux.files.agentStatus, 30, 300);
   if (initialized) {
     logInfo("Agent initialized successfully");
     printFileRaw(Config.linux.files.agentStatus);
+    cleanupLinuxAgentUpdate(agentUpdate);
   } else {
     logInfo("WARNING: Agent initialization timed out");
     if (fs.existsSync(Config.linux.files.agentLog)) {
       logInfo("Agent log:");
       printFileRaw(Config.linux.files.agentLog);
+    }
+    if (autoUpdate && !(await rollbackLinuxAgentUpdate(
+      agentUpdate,
+      stopAgentService,
+      startAgentService,
+      () => waitForLinuxAgentReady(30, 300),
+    ))) {
+      stopJobForAgentUpdate("the configured agent service did not initialize");
     }
   }
 

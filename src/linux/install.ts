@@ -1,78 +1,88 @@
 import * as childProcess from "child_process";
-import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
 import {
-  getWithRetry,
-  httpDownload,
   logCommandFailure,
   logInfo,
   logWarning,
   runCommand,
 } from "../lib/common";
 import { Config } from "../lib/config";
+import {
+  checksumMatches,
+  downloadVerifiedArchive,
+  fetchReleaseAssets,
+  type ReleaseAsset,
+} from "../lib/agent-release";
 import { startAgentService } from "./service";
 
 // "default" is the systemd-managed agent; "bravo" runs where systemd is not
 // available (CodeBuild) and is started as a detached process instead.
 export type AgentKind = "default" | "bravo";
 
-type ReleaseAsset = {
-  asset_name: string;
-  checksum: string;
-  primary_download_url: string;
-  fallback_download_url: string;
-};
-
 const AGENT_SERVICE_PATH = "/etc/systemd/system/agent.service";
-const DOWNLOAD_TIMEOUT_MS = 30000;
 
-// Take the agent tar baked into the agent root, or download and verify the
-// latest release from the StepSecurity API, then place the agent binary under
-// the agent root. Returns false (after logging) when any step fails.
-export async function installAgent(kind: AgentKind): Promise<boolean> {
-  // TESTING: remove with installTestBravo below.
-  // if (kind === "bravo") {
-  //   return installTestBravo();
-  // }
+type InstallOptions =
+  | { source: "legacy" }
+  | { source: "baked-fallback" }
+  | {
+      source: "target";
+      asset: ReleaseAsset;
+      installServiceUnit: boolean;
+      beforeReplace?: () => void;
+    };
 
+export async function installAgent(
+  kind: AgentKind,
+  options: InstallOptions,
+): Promise<boolean> {
   const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "step-agent-"));
-  const tarball = Config.agent.baked
-    ? findBakedTarball(kind)
-    : await downloadAgent(kind, downloadDir);
-  if (!tarball) {
-    return false;
-  }
+  try {
+    const tarball = await resolveAgentArchive(kind, downloadDir, options);
+    if (!tarball) {
+      return false;
+    }
 
-  const extract = runCommand("tar", ["-xzf", tarball, "-C", downloadDir]);
-  if (extract.status !== 0) {
-    logCommandFailure("Extracting agent", extract);
-    return false;
-  }
+    const extract = runCommand("tar", ["-xzf", tarball, "-C", downloadDir]);
+    if (extract.status !== 0) {
+      logCommandFailure("Extracting agent", extract);
+      return false;
+    }
 
-  fs.mkdirSync(Config.linux.root, { recursive: true });
-  fs.copyFileSync(
-    path.join(downloadDir, "agent"),
-    Config.linux.files.agentBinary,
-  );
-  fs.chmodSync(Config.linux.files.agentBinary, 0o755);
+    const candidate = path.join(downloadDir, "agent");
+    const binary = Config.linux.files.agentBinary;
+    const installUnit = kind === "default" &&
+      (options.source !== "target" || options.installServiceUnit);
+    const unit = path.join(downloadDir, "agent.service");
+    if (options.source === "legacy") {
+      // Keep the legacy in-place install for symlinks and file bind mounts.
+      fs.mkdirSync(Config.linux.root, { recursive: true });
+      fs.copyFileSync(candidate, binary);
+      fs.chmodSync(binary, 0o755);
+      if (installUnit) fs.copyFileSync(unit, AGENT_SERVICE_PATH);
+      return true;
+    }
 
-  // The default agent's release ships its systemd unit alongside the binary.
-  if (kind === "default") {
-    fs.copyFileSync(
-      path.join(downloadDir, "agent.service"),
-      AGENT_SERVICE_PATH,
-    );
+    // Only a fresh managed install needs a unit. Do not publish the binary
+    // if that install fails, and leave existing units alone during updates.
+    if (installUnit) fs.copyFileSync(unit, AGENT_SERVICE_PATH);
+    if (options.source === "target" && fs.existsSync(binary) &&
+        fs.readFileSync(candidate).equals(fs.readFileSync(binary))) {
+      return true;
+    }
+
+    replaceAgentBinary(candidate, options.source === "target" ? options.beforeReplace : undefined);
+    return true;
+  } finally {
+    removeStagingDir(downloadDir);
   }
-  return true;
 }
 
-export function startAgent(kind: AgentKind): void {
+export function startAgent(kind: AgentKind): childProcess.ChildProcess | undefined {
   if (kind === "bravo") {
-    spawnAgentDetached();
-    return;
+    return spawnAgentDetached();
   }
 
   startAgentService();
@@ -82,39 +92,64 @@ export function startAgent(kind: AgentKind): void {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Download the latest release tar into downloadDir and verify its checksum.
-// Returns the tar path, or null (after logging) when any step fails.
-async function downloadAgent(
+function replaceAgentBinary(
+  candidate: string,
+  beforeReplace?: () => void,
+): void {
+  fs.mkdirSync(Config.linux.root, { recursive: true });
+  const stagingDir = fs.mkdtempSync(
+    path.join(Config.linux.root, ".agent-update-"),
+  );
+  const stagedBinary = path.join(stagingDir, "agent");
+  try {
+    fs.copyFileSync(candidate, stagedBinary);
+    fs.chmodSync(stagedBinary, 0o755);
+    beforeReplace?.();
+    fs.renameSync(stagedBinary, Config.linux.files.agentBinary);
+  } finally {
+    removeStagingDir(stagingDir);
+  }
+}
+
+function removeStagingDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    logWarning(`Could not clean up agent staging directory: ${dir}`);
+  }
+}
+
+async function resolveAgentArchive(
   kind: AgentKind,
   downloadDir: string,
+  options: InstallOptions,
 ): Promise<string | null> {
-  const asset = await fetchLatestReleaseAsset(kind);
+  if (options.source === "baked-fallback") return findVerifiedBakedTarball(kind);
+  if (options.source === "legacy" && Config.agent.baked) return findBakedTarball(kind);
+
+  const asset = options.source === "target" ? options.asset : await fetchLatestReleaseAsset(kind);
   if (!asset) {
     return null;
   }
 
   const tarball = path.join(downloadDir, "agent.tar.gz");
-  if (
-    !(await downloadFile(asset.primary_download_url, tarball)) &&
-    !(await downloadFile(asset.fallback_download_url, tarball))
-  ) {
+  if (!(await downloadVerifiedArchive(asset, tarball))) {
     return null;
   }
-
-  if (`sha256:${sha256File(tarball)}` !== asset.checksum) {
-    logWarning("Agent checksum verification failed");
-    return null;
-  }
-  logInfo("Checksum verification passed");
   return tarball;
 }
 
 // Find the release tar baked into the agent root under its original name,
 // e.g. /home/agent/harden-runner_1.9.3_linux_amd64.tar.gz.
-function findBakedTarball(kind: AgentKind): string | null {
-  const fileName = fs.existsSync(Config.linux.root)
-    ? fs.readdirSync(Config.linux.root).find((f) => isAgentTarball(f, kind))
-    : undefined;
+function findBakedTarball(kind: AgentKind, requireUnique = false): string | null {
+  const matches = fs.existsSync(Config.linux.root)
+    ? fs.readdirSync(Config.linux.root).filter((file) => isAgentTarball(file, kind))
+    : [];
+  if (requireUnique && matches.length > 1) {
+    logWarning("Multiple baked agent archives match this runner; refusing to choose a fallback");
+    return null;
+  }
+  const fileName = matches[0];
   if (!fileName) {
     logWarning(`No baked agent tar found in ${Config.linux.root}`);
     return null;
@@ -122,6 +157,25 @@ function findBakedTarball(kind: AgentKind): string | null {
 
   logInfo(`Using baked agent tar ${fileName}`);
   return path.join(Config.linux.root, fileName);
+}
+
+function findVerifiedBakedTarball(kind: AgentKind): string | null {
+  if (!Config.agent.baked) return null;
+
+  const tarball = findBakedTarball(kind, true);
+  if (!tarball) return null;
+
+  try {
+    const digest = fs.readFileSync(`${tarball}.sha256`, "utf8").trim();
+    if (/^[0-9a-f]{64}$/i.test(digest) && checksumMatches(tarball, `sha256:${digest}`)) {
+      logInfo("Baked agent fallback checksum verified");
+      return tarball;
+    }
+  } catch {
+    // Missing or unreadable archives/checksums are not usable fallbacks.
+  }
+  logWarning("Cannot verify baked agent fallback; check the archive and its .sha256 file");
+  return null;
 }
 
 // GET .../harden-runner-agent/github/linux/single/releases/latest and pick the
@@ -133,14 +187,8 @@ async function fetchLatestReleaseAsset(
 
   logInfo(`Fetching latest agent release from ${url}`);
   try {
-    const { statusCode, body } = await getWithRetry(url, Config.hooks.retry);
-    if (statusCode !== 200) {
-      logWarning(`Fetching latest agent release failed: HTTP ${statusCode}`);
-      return null;
-    }
-
-    const assets = (JSON.parse(body) as { assets?: ReleaseAsset[] }).assets;
-    const asset = assets?.find((candidate) =>
+    const assets = await fetchReleaseAssets(url);
+    const asset = assets.find((candidate) =>
       isAgentTarball(candidate.asset_name, kind),
     );
     if (!asset) {
@@ -167,49 +215,20 @@ function isAgentTarball(fileName: string, kind: AgentKind): boolean {
   );
 }
 
-async function downloadFile(url: string, filePath: string): Promise<boolean> {
-  logInfo(`Downloading agent from ${url}`);
-  try {
-    await httpDownload(url, filePath, DOWNLOAD_TIMEOUT_MS);
-    return true;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    logWarning(`Downloading agent failed: ${message}`);
-    return false;
-  }
-}
-
-function sha256File(filePath: string): string {
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(filePath))
-    .digest("hex");
-}
-
 // Same as harden-runner's bravo start: detached, outliving the hook process,
 // with stdout/stderr captured in agent.stdout.
-function spawnAgentDetached(): void {
+function spawnAgentDetached(): childProcess.ChildProcess {
   const output = fs.openSync(Config.linux.files.agentStdout, "a");
-  const child = childProcess.spawn(Config.linux.files.agentBinary, [], {
-    cwd: Config.linux.root,
-    detached: true,
-    stdio: ["ignore", output, output],
-  });
-  child.unref();
-}
-
-// TESTING: installs an int bravo build (raw binary, no checksum) instead of the
-// latest release. Remove this function and its call in installAgent after
-// testing.
-async function installTestBravo(): Promise<boolean> {
-  const binary = process.arch === "x64" ? "agent-bravo" : "agent-bravo-arm";
-  const url = `https://step-security-agent.s3.us-west-2.amazonaws.com/refs/heads/self-hosted/h0x0er/int/${binary}`;
-
-  fs.mkdirSync(Config.linux.root, { recursive: true });
-  if (!(await downloadFile(url, Config.linux.files.agentBinary))) {
-    return false;
+  try {
+    const child = childProcess.spawn(Config.linux.files.agentBinary, [], {
+      cwd: Config.linux.root,
+      detached: true,
+      stdio: ["ignore", output, output],
+    });
+    child.on("error", (error) => logWarning(`Could not start Bravo: ${error.message}`));
+    child.unref();
+    return child;
+  } finally {
+    fs.closeSync(output);
   }
-
-  fs.chmodSync(Config.linux.files.agentBinary, 0o755);
-  return true;
 }

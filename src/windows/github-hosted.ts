@@ -27,6 +27,8 @@ import {
 } from "../lib/secure-registry";
 import { fetchAndAppendSummary, SummaryOutcome } from "../lib/summary";
 import { startAgentService, stopAgentService } from "./service";
+import { stopJobForAgentUpdate } from "../lib/target-version";
+import { updateWindowsAgentBeforeJob, windowsAgentAutoUpdateEnabled } from "./auto-update";
 
 const READY_TIMEOUT_SECONDS = 60;
 
@@ -45,19 +47,28 @@ export async function runGithubHostedPreHook(): Promise<void> {
     runId: ctx.runId,
   });
 
-  logInfo("Starting agent service...");
-  startAgentService();
-
-  logInfo("Waiting for agent to initialize...");
-  const initialized = await waitForFile(Config.windows.files.agentStatus, 100, 300);
-  if (initialized) {
-    logInfo("Agent initialized successfully");
-    printFileRaw(Config.windows.files.agentStatus);
+  const updated = await updateWindowsAgentBeforeJob(
+    ctx.owner,
+    readAgentApiKey(Config.windows.files.agentJson),
+    "agent-status",
+  );
+  if (updated) {
+    logInfo("Agent service already started with the selected target");
   } else {
-    logInfo("WARNING: Agent initialization timed out");
-    if (fs.existsSync(Config.windows.files.agentLog)) {
-      logInfo("Agent log:");
-      printFileRaw(Config.windows.files.agentLog);
+    logInfo("Starting agent service...");
+    startAgentService();
+
+    logInfo("Waiting for agent to initialize...");
+    const initialized = await waitForFile(Config.windows.files.agentStatus, 100, 300);
+    if (initialized) {
+      logInfo("Agent initialized successfully");
+      printFileRaw(Config.windows.files.agentStatus);
+    } else {
+      logInfo("WARNING: Agent initialization timed out");
+      if (fs.existsSync(Config.windows.files.agentLog)) {
+        logInfo("Agent log:");
+        printFileRaw(Config.windows.files.agentLog);
+      }
     }
   }
 
@@ -102,6 +113,8 @@ export async function runGithubHostedPreHook(): Promise<void> {
   const enforced = await waitForFile(readyFile, READY_TIMEOUT_SECONDS, 1000);
   if (enforced) {
     removeFileIfExists(readyFile);
+  } else if (windowsAgentAutoUpdateEnabled()) {
+    stopJobForAgentUpdate("the configured agent service did not acknowledge the job");
   }
 
   if (hasPolicy) {

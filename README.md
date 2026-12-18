@@ -29,7 +29,8 @@ Proxy support requires a newer Node.js; see [HTTP proxy](#http-proxy).
 
 `STEP_HOOK_MODE` defaults to `vm`; set it explicitly for Kubernetes or custom
 VMs. Persistent-agent detection takes precedence over GHES / CodeBuild
-detection. The new installation flow is Linux-only.
+detection. Managed agent installation is Linux-only; Windows uses a preinstalled
+service and can update that service when `STEP_AGENT_AUTO_UPDATE` is enabled.
 
 ### Ephemeral GHES and CodeBuild runners
 
@@ -48,9 +49,15 @@ It extracts the archive with `tar` and writes the binary and job-specific
 
 When `STEP_AGENT_BAKED` is true, the agent tar is expected to be baked into the
 VM image under `STEP_AGENT_ROOT` with its release name (for example
-`harden-runner_1.9.3_linux_amd64.tar.gz`). The pre-hook installs from that tar
-instead of fetching and downloading the latest release, and does not verify its
-checksum; verify it when baking the image.
+`harden-runner_1.9.3_linux_amd64.tar.gz`). With auto-update off, the pre-hook
+installs from that tar instead of downloading the latest release. Verify the
+archive when baking the image.
+
+With auto-update on, a managed runner without an installed agent can use the
+baked archive if it cannot resolve or install the selected target. Bake exactly
+one archive for the runner's variant and architecture, and put the trusted
+SHA-256 digest (64 hexadecimal characters, no filename) in a sibling file named
+`<archive>.sha256`. The hook checks the digest before extracting the fallback.
 
 - GHES runners outside CodeBuild use the default agent and the release's
   `agent.service`, installed under `/etc/systemd/system`. This requires root
@@ -102,8 +109,9 @@ apply to every job on that runner.
 | `STEP_CUSTOMER`          | Empty                                  | Customer identity required for managed-agent installation, and for Kubernetes runners on GHES and data residency. |
 | `STEP_SERVER_NAME`       | Empty                                  | Server identity required on GHES and data residency, for managed-agent installation and Kubernetes runners. |
 | `STEP_API_KEY`           | Empty                                  | API key required for managed-agent installation and authenticated policy fetches. |
+| `STEP_AGENT_AUTO_UPDATE` | `false`                                | Opt eligible standalone Linux and native x64 Windows hooks into the authenticated, backend-selected agent target. Managed Linux uses `STEP_API_KEY`; Linux preinstalled and Windows custom-VM modes use `agent.json`; Windows self-hosted uses `config.json`. |
 | `STEP_AGENT_ROOT`         | `/home/agent`                          | Linux agent directory, including configuration, state, logs, and the managed-agent binary. |
-| `STEP_AGENT_BAKED`        | `false`                                | Install the managed agent from the release tar baked into `STEP_AGENT_ROOT` instead of downloading it. |
+| `STEP_AGENT_BAKED`        | `false`                                | Use the managed agent archive baked into `STEP_AGENT_ROOT`. With auto-update enabled, use it only as a verified fallback when no agent is installed. |
 | `STEP_AGENT_ROOT_MACOS`   | `/opt/step-security`                   | macOS agent directory (agent.json, done.json, policy-data files). |
 | `STEP_AGENT_ROOT_WINDOWS` | `C:\agent`                             | Windows agent directory.                                                |
 | `STEP_HOOK_MODE`          | `vm`                                   | Force the hook variant: `vm`, `k8s` (Linux only), or `custom-vm`.       |
@@ -124,6 +132,19 @@ Notes:
 - `STEP_AGENT_ROOT`, `STEP_AGENT_ROOT_MACOS`, and `STEP_AGENT_ROOT_WINDOWS`
   are OS-specific. Set only the one that matches the runner OS.
 - `STEP_HOOK_MODE` is the explicit override for runner topology selection.
+- Agent auto-update currently supports managed GHES/CodeBuild, persistent VM,
+  and custom-VM Linux paths, plus native x64 Windows self-hosted and custom-VM
+  service installs. When disabled, each path keeps its existing behavior.
+  Managed Linux installation continues to use its legacy release selection;
+  enrolled updates use the API-selected asset instead of the baked archive.
+  Preinstalled updates preserve the existing service definition and config.
+  The pre-hook logs auto-update availability and local opt-in as text fields.
+  If it cannot obtain an update target, including when the customer policy
+  disables updates, the hook leaves the installed agent alone and checks the
+  configured service for readiness. Managed Linux can install a verified baked
+  fallback when no agent is installed and the target cannot be resolved or
+  installed. Enrolled hooks stop the runner worker if no agent becomes ready.
+  Windows updates use the existing job policy acknowledgment as a readiness check.
 - `STEP_HOOK_MAX_ATTEMPTS=2` gives you one retry after the initial request.
 - Agent archive downloads use a separate 30-second socket inactivity timeout.
   The HTTP retry settings apply to release metadata, not archive downloads.
