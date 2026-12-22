@@ -9,11 +9,14 @@ import {
 } from "./common";
 import { Config } from "./config";
 import { appendSummaryMarkdown } from "./summary";
+import { parsePathRulesMode, PathRulesMode } from "./path-rules";
 
 export type WorkflowPolicyCheckResult = {
   hasPolicy: boolean;
   shouldSleep: boolean;
   secureRegistryEnabled: boolean;
+  // Mode of the path rules the agent will apply; absent without path rules.
+  pathRulesMode?: PathRulesMode;
   runPolicyEvaluation: RunPolicyEvaluation | null;
 };
 
@@ -232,6 +235,7 @@ type WorkflowPolicyCheckResponse = {
   has_policy?: unknown;
   should_sleep?: unknown;
   secure_registry_enabled?: unknown;
+  path_rules_mode?: unknown;
   run_policy_evaluation?: unknown;
 };
 
@@ -293,6 +297,7 @@ export function parseWorkflowPolicyCheckResponse(
       hasPolicy: response.has_policy === true,
       shouldSleep: response.should_sleep === true,
       secureRegistryEnabled: response.secure_registry_enabled === true,
+      pathRulesMode: parsePathRulesMode(response.path_rules_mode),
       runPolicyEvaluation: parseRunPolicyEvaluation(
         response.run_policy_evaluation,
       ),

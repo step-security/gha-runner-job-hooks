@@ -10,6 +10,9 @@ const DEFAULT_MAX_ATTEMPTS = 4;
 const DEFAULT_RETRY_DELAY_MS = 1000;
 const DEFAULT_K8S_POLL_TIMEOUT_MS = 10000;
 const DEFAULT_K8S_POLL_INTERVAL_MS = 1000;
+// Loading the path blocking eBPF program took up to 9s on GitHub-hosted runners (2026-12-21).
+const DEFAULT_PATH_RULES_WAIT_TIMEOUT_MS = 30000;
+const DEFAULT_PATH_RULES_POLL_INTERVAL_MS = 250;
 const DEFAULT_K8S_SLEEP_FALLBACK_MS = 10000;
 const DEFAULT_SR_SESSION_TIMEOUT_MS = 10000;
 const DEFAULT_SR_SUMMARY_RETRY_DELAY_MS = 3000;
@@ -64,6 +67,16 @@ export const Config = {
         true,
       ),
     },
+    pathRules: {
+      waitTimeoutMs: readNonNegativeIntegerEnv(
+        "STEP_HOOK_PATH_RULES_WAIT_TIMEOUT_MS",
+        DEFAULT_PATH_RULES_WAIT_TIMEOUT_MS,
+      ),
+      pollIntervalMs: readPositiveIntegerEnv(
+        "STEP_HOOK_PATH_RULES_POLL_INTERVAL_MS",
+        DEFAULT_PATH_RULES_POLL_INTERVAL_MS,
+      ),
+    },
     k8s: {
       pollTimeoutMs: readNonNegativeIntegerEnv(
         "STEP_HOOK_K8S_POLL_TIMEOUT_MS",
@@ -105,6 +118,7 @@ export const Config = {
       agentBinary: `${linuxRoot}/agent`,
       postEvent: `${linuxRoot}/post_event.json`,
       lockfile: `${linuxRoot}/agent.lock`,
+      pathRulesStatus: `${linuxRoot}/path_rules.status`,
     },
   },
 
