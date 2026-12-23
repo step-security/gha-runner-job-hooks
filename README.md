@@ -219,6 +219,57 @@ sudo --preserve-env="$vars" env node "${PRE_JS}"
 The wrapper exits successfully after hook errors. A blocking workflow run policy
 can still cancel the job by terminating the runner worker.
 
+## VM v2 (opt-in)
+
+Set `STEP_HOOK_V2=true` in the runner-owned configuration for **both** hook
+phases to select the new lifecycle on standalone GitHub Actions Linux and
+Windows x64 VMs (`STEP_HOOK_MODE=vm` or `custom-vm`). The default remains the
+legacy flow; this flag does not opt ARC, macOS, or GitLab into v2. Enable it
+only on dedicated, single-job VMs where a Harden-Runner Action step will not
+also install or finalize the agent. Adoption is one-way for a VM.
+
+Use the normal `npm run build` and deploy the matching `dist/pre.js` and
+`dist/post.js` from the same release through the existing wrappers. Verify
+`dist/checksums.txt`. On privileged runners, provision the wrappers, bundles,
+Node executable, mode flag, and credentials under operator control; do not
+load privileged hooks from a path writable by jobs. Set the flag and agent
+credentials in provisioning, not workflow steps. Linux requires root or
+provisioned `sudo` and `tar`. Both Alpha and Bravo run directly as detached
+processes; v2 installs no systemd unit. Disable any legacy `agent.service`
+autostart when migrating a runner. The hook stops a compatible running legacy
+service before replacing its files. Windows requires an elevated runner,
+PowerShell, and `tar.exe`; the service is `StepSecurityAgent`.
+
+`STEP_API_KEY`, `STEP_API`, `STEP_TELEMETRY_URL`, `STEP_CUSTOMER`, and
+`STEP_SERVER_NAME` keep their existing meanings. The supported agent roots are
+currently `/home/agent` and `C:\agent`, matching the released agent status and
+service paths. On Linux, `STEP_AGENT_PERSISTENT=true` enables persistent agent
+behavior and selects Bravo by default. Set `STEP_AGENT_VARIANT=alpha` alongside
+it to use persistent Alpha, or set `STEP_AGENT_VARIANT=bravo` to select Bravo
+explicitly. The override does not change persistence and is ignored on Windows
+and CodeBuild. Provision the matching agent variant when using a baked agent.
+Use tracer-only mode for Linux. `STEP_HOOK_MODE=custom-vm`
+uses the baked executable. `STEP_AGENT_BAKED=true` on an ordinary VM uses a
+verified-at-provisioning release archive in the root. Ordinary VMs without a
+baked agent always use the authenticated Agent API `target-version` endpoint.
+On baked or custom VMs, `STEP_AGENT_AUTO_UPDATE=true` tries the policy-selected
+release first. An archive used as fallback must have a matching `.sha256`
+sidecar containing the hex digest; custom VMs retain their original baked
+binary across updates so it remains available as a fallback.
+The hook never falls back to the public latest release. If neither a target nor
+a usable baked fallback is available, startup fails open. Provision optional
+custom-image flags supported by the release through policy and runner context,
+not a legacy config template.
+
+Pre evaluates cancellation, starts with the current policy or audit fallback,
+and enables secure-registry only after readiness. Startup failures are
+fail-open. Post finalizes and stops the owned agent, prints the available
+summary/logs, and removes job artifacts while keeping installation files. A
+stop failure leaves runtime state for retry: take the VM out of service rather
+than manually removing that state. Validate clean boot and a second job on
+Linux and Windows, including Windows hosted-mode telemetry and networking,
+before enrolling reusable pools.
+
 ## Development
 
 ```bash

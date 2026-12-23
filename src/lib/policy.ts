@@ -151,6 +151,7 @@ export async function fetchPolicyStoreConfig(
     runId: string;
     correlationId: string;
     apiKey: string;
+    runAttempt?: string;
   },
 ): Promise<PolicyStoreFetchResult> {
   if (!params.apiKey) {
@@ -164,6 +165,7 @@ export async function fetchPolicyStoreConfig(
   url.searchParams.append("run_id", params.runId);
   url.searchParams.append("correlationId", params.correlationId);
   url.searchParams.append("evaluate_run_policies", "true");
+  if (params.runAttempt) url.searchParams.append("run_attempt", params.runAttempt);
 
   logInfo(`Policy fetch URL: ${url.toString()}`);
 

@@ -7,6 +7,8 @@ import { runLinuxPostJobHook } from "./linux/post";
 import { runMacOSPostJobHook } from "./macos/post";
 import { runWindowsPostJobHook } from "./windows/post";
 import { HookVersion } from "./version";
+import { useVmV2 } from "./vm/context";
+import { runVmPostJobHook } from "./vm/post";
 
 async function main(): Promise<void> {
   console.log("[StepSecurity] post job-hook"); // marker log
@@ -14,6 +16,11 @@ async function main(): Promise<void> {
 
   if (detectProvider(process.argv.slice(2)) === "gitlab") {
     await runGitlabPostJobHook();
+    return;
+  }
+
+  if (useVmV2()) {
+    await runVmPostJobHook();
     return;
   }
 

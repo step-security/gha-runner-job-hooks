@@ -1,5 +1,7 @@
-const linuxRoot = process.env.STEP_AGENT_ROOT || "/home/agent";
-const windowsRoot = process.env.STEP_AGENT_ROOT_WINDOWS || "C:\\agent";
+const linuxDefaultRoot = "/home/agent";
+const windowsDefaultRoot = "C:\\agent";
+const linuxRoot = process.env.STEP_AGENT_ROOT || linuxDefaultRoot;
+const windowsRoot = process.env.STEP_AGENT_ROOT_WINDOWS || windowsDefaultRoot;
 const macosRoot = process.env.STEP_AGENT_ROOT_MACOS || "/opt/step-security";
 
 const DEFAULT_API_URL = "https://agent.api.stepsecurity.io/v1";
@@ -43,9 +45,13 @@ export const Config = {
     // The agent tar is baked into the VM image under the agent root, so the
     // hooks install it from there instead of downloading the latest release.
     baked: readBooleanEnv("STEP_AGENT_BAKED", false),
+    autoUpdate: readBooleanEnv("STEP_AGENT_AUTO_UPDATE", false),
+    persistent: readBooleanEnv("STEP_AGENT_PERSISTENT", false),
+    variant: process.env.STEP_AGENT_VARIANT?.trim(),
   },
 
   hooks: {
+    vmV2: readBooleanEnv("STEP_HOOK_V2", false),
     retry: {
       timeoutMs: readPositiveIntegerEnv(
         "STEP_HOOK_CONNECT_TIMEOUT_MS",
@@ -94,6 +100,7 @@ export const Config = {
 
   linux: {
     root: linuxRoot,
+    defaultRoot: linuxDefaultRoot,
     serviceName: "agent.service",
 
     files: {
@@ -124,6 +131,7 @@ export const Config = {
 
   windows: {
     root: windowsRoot,
+    defaultRoot: windowsDefaultRoot,
     serviceName: "StepSecurityAgent",
 
     files: {
@@ -132,6 +140,8 @@ export const Config = {
       agentStatus: `${windowsRoot}\\agent.status`,
       agentDone: `${windowsRoot}\\done.json`,
       agentLog: `${windowsRoot}\\agent.log`,
+      agentBinary: `${windowsRoot}\\agent.exe`,
+      postEvent: `${windowsRoot}\\post_event.json`,
       ready(correlationId: string): string {
         return `${windowsRoot}\\prejob_policy_ready_${correlationId}.json`;
       },
