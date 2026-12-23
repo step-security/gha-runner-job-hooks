@@ -1,12 +1,16 @@
 import * as fs from "node:fs";
 import { logInfo, logWarning, waitForCondition, waitForFile } from "../lib/common";
+import { Config } from "../lib/config";
 import type { Kind, VmJobContext } from "./context";
 import { cleanupArtifacts, readLogTail, readRuntime, writeJobFile, type Runtime } from "./artifacts";
 import { linuxRunning, signalLinuxJobEnd, startLinux, stopLinux } from "../linux/v2";
 import { signalWindowsJobEnd, startWindows, stopWindows, windowsRunning } from "../windows/v2";
 
 export async function startAgent(vm: VmJobContext, correlationId: string): Promise<void> {
-  const runtime: Runtime = { kind: vm.kind, custom: vm.custom, tag: runtimeTag(correlationId) };
+  const runtime: Runtime = {
+    kind: vm.kind, custom: vm.custom, tag: runtimeTag(correlationId),
+    ...(vm.kind !== "windows" ? { persistent: Config.agent.persistent } : {}),
+  };
   writeJobFile(vm.state, runtime);
   if (vm.kind === "windows") startWindows(vm);
   else await startLinux(vm, runtime.tag);
@@ -16,25 +20,46 @@ export async function startAgent(vm: VmJobContext, correlationId: string): Promi
   }
 }
 
-export function runtimeForPost(vm: VmJobContext, correlationId: string): VmJobContext {
+export function runtimeForPost(vm: VmJobContext, correlationId: string) {
   const runtime = readRuntime(vm);
   if (!runtime || runtime.tag !== runtimeTag(correlationId)) {
     throw new Error("No matching hook-owned agent runtime");
   }
-  return applyRuntime(vm, runtime);
+  // Older records do not specify persistence; retain the original stop behavior.
+  return { vm: applyRuntime(vm, runtime), stopAfterJob: runtime.kind === "windows" || runtime.persistent !== false };
 }
 
-export async function finishAgent(vm: VmJobContext, correlationId: string): Promise<string | undefined> {
+export async function finishAgent(vm: VmJobContext, correlationId: string, stopAfterJob: boolean) {
   const tag = runtimeTag(correlationId);
+  let finalized = false;
+  let alphaLog: string | undefined;
   try {
-    await acknowledgeJobEnd(vm, correlationId, tag);
-    // Alpha can truncate agent.log shortly after its acknowledgment.
-    if (vm.kind === "alpha" && fs.existsSync(vm.files.agentLog)) return readLogTail(vm.files.agentLog);
+    finalized = await acknowledgeJobEnd(vm, correlationId, tag, stopAfterJob);
   } catch (error) {
     logWarning(`Agent finalization signal or wait failed: ${error}`);
-  } finally {
+  }
+
+  // Alpha can truncate agent.log shortly after its acknowledgment.
+  if (vm.kind === "alpha" && fs.existsSync(vm.files.agentLog)) {
+    try {
+      alphaLog = readLogTail(vm.files.agentLog);
+    } catch (error) {
+      logWarning(`Could not capture Alpha agent log: ${error}`);
+    }
+  }
+
+  if (!stopAfterJob) {
+    logInfo("Leaving nonpersistent Linux agent running for VM teardown");
+    return { finalized, stopped: false, alphaLog };
+  }
+
+  try {
     logInfo("Stopping agent...");
     await stop(vm, tag);
+    return { finalized, stopped: true, alphaLog };
+  } catch (error) {
+    logWarning(`Agent stop could not be confirmed; runner is unsafe to reuse: ${error}`);
+    return { finalized, stopped: false, alphaLog };
   }
 }
 
@@ -48,19 +73,22 @@ export async function reconcileRuntime(vm: VmJobContext): Promise<boolean> {
   return true;
 }
 
-export function completionSignal(kind: Kind, hostedOrEnterprise: boolean) {
-  if (kind === "bravo") return "stop";
+export function completionSignal(kind: Kind, hostedOrEnterprise: boolean, stopAfterJob = true) {
+  if (kind === "bravo") return stopAfterJob ? "stop" : "marker";
   if (kind === "windows") return "query-user";
   return hostedOrEnterprise ? "post-event" : "marker";
 }
 
-async function acknowledgeJobEnd(vm: VmJobContext, correlationId: string, tag: string): Promise<void> {
-  const signal = completionSignal(vm.kind, vm.enterprise || vm.custom);
-  if (signal === "stop" || !running(vm, tag)) return;
+async function acknowledgeJobEnd(
+  vm: VmJobContext, correlationId: string, tag: string, stopAfterJob: boolean,
+): Promise<boolean> {
+  const signal = completionSignal(vm.kind, vm.enterprise || vm.custom, stopAfterJob);
+  if (signal === "stop") return false;
 
   // Pre cleared the done file. Reuse the acknowledgment on a post retry.
   const acknowledged = () => hasAck(vm, signal, correlationId);
-  if (acknowledged()) return;
+  if (acknowledged()) return true;
+  if (!running(vm, tag)) return false;
 
   logInfo("Signaling job completion to agent...");
   if (signal === "query-user") signalWindowsJobEnd();
@@ -69,6 +97,7 @@ async function acknowledgeJobEnd(vm: VmJobContext, correlationId: string, tag: s
   const ack = await waitForCondition(acknowledged, 10);
   if (ack.matched) logInfo("Agent finalization complete");
   else logWarning("Timed out waiting for agent finalization");
+  return ack.matched;
 }
 
 function hasAck(vm: VmJobContext, signal: string, correlationId: string): boolean {

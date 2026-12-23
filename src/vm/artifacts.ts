@@ -3,7 +3,7 @@ import { windowsAgentRuntimeRoot } from "../lib/config";
 import { readJsonFile } from "../lib/files";
 import type { Kind, VmJobContext } from "./context";
 
-export type Runtime = { kind: Kind; custom: boolean; tag: string };
+export type Runtime = { kind: Kind; custom: boolean; tag: string; persistent?: boolean };
 
 export function openRoot(vm: VmJobContext, create: boolean): boolean {
   if (vm.kind !== "windows" && process.geteuid?.() !== 0) {
@@ -44,10 +44,11 @@ export function readRuntime(vm: VmJobContext): Runtime | undefined {
 
   const value = readJsonFile(vm.state);
   if (!value || !isKind(value.kind) || typeof value.custom !== "boolean" ||
-      typeof value.tag !== "string" || !/^step-vm-v2-[0-9a-f-]{36}$/.test(value.tag)) {
+      typeof value.tag !== "string" || !/^step-vm-v2-[0-9a-f-]{36}$/.test(value.tag) ||
+      (value.persistent !== undefined && typeof value.persistent !== "boolean")) {
     throw new Error("Invalid VM runtime record");
   }
-  return { kind: value.kind, custom: value.custom, tag: value.tag };
+  return { kind: value.kind, custom: value.custom, tag: value.tag, persistent: value.persistent };
 }
 
 export function cleanupArtifacts(vm: VmJobContext): void {

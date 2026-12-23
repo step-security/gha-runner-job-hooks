@@ -62,6 +62,9 @@ test("selects the existing job-end protocol for each runtime", () => {
   assert.equal(completionSignal("bravo", false), "stop");
   assert.equal(completionSignal("bravo", true), "stop");
   assert.equal(completionSignal("windows", false), "query-user");
+  assert.equal(completionSignal("alpha", true, false), "post-event");
+  assert.equal(completionSignal("bravo", false, false), "marker");
+  assert.equal(completionSignal("bravo", true, false), "marker");
 });
 
 const vm = {

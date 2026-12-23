@@ -269,12 +269,16 @@ not a legacy config template.
 
 Pre evaluates cancellation, starts with the current policy or audit fallback,
 and enables secure-registry only after readiness. Startup failures are
-fail-open. Post finalizes and stops the owned agent, prints the available
-summary/logs, and removes job artifacts while keeping installation files. A
-stop failure leaves runtime state for retry: take the VM out of service rather
-than manually removing that state. Validate clean boot and a second job on
-Linux and Windows, including Windows hosted-mode telemetry and networking,
-before enrolling reusable pools.
+fail-open. On nonpersistent Linux (`STEP_AGENT_PERSISTENT=false` or unset),
+post finalizes without stopping the agent or deleting its files. Bravo uses
+`step_policy_jobend`; Alpha keeps its existing completion signal. Use this
+mode only when provisioning destroys the VM after one job. On persistent
+Linux and Windows, post also stops the agent and removes job files after
+confirmed shutdown. Post attempts the summary after an acknowledgment or
+confirmed shutdown. A stop failure leaves runtime state for retry: take the
+VM out of service rather than manually removing that state. Validate clean
+boot and a second job on Linux and Windows, including Windows hosted-mode
+telemetry and networking, before enrolling reusable pools.
 
 ## Development
 

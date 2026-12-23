@@ -14,10 +14,10 @@ export async function runVmPostJobHook(): Promise<void> {
   if (!correlationId) return;
 
   logInfo("POST-JOB HOOK: Finalizing job monitoring...");
-  const vm = runtimeForPost(job, correlationId);
-  const { stopped, alphaLog } = await finishJob(vm, correlationId);
+  const { vm, stopAfterJob } = runtimeForPost(job, correlationId);
+  const { finalized, stopped, alphaLog } = await finishAgent(vm, correlationId, stopAfterJob);
   try {
-    if (stopped) await appendSummary(vm, correlationId);
+    if (finalized || stopped) await appendSummary(vm, correlationId);
     printLogs(vm, alphaLog);
   } finally {
     try {
@@ -26,16 +26,7 @@ export async function runVmPostJobHook(): Promise<void> {
       if (stopped) cleanupArtifacts(vm);
     }
   }
-  if (stopped) logInfo("POST-JOB HOOK: Completed successfully");
-}
-
-async function finishJob(vm: VmJobContext, correlationId: string) {
-  try {
-    return { stopped: true, alphaLog: await finishAgent(vm, correlationId) };
-  } catch (error) {
-    logWarning(`Agent stop could not be confirmed; runner is unsafe to reuse: ${error}`);
-    return { stopped: false };
-  }
+  if (stopped || (!stopAfterJob && finalized)) logInfo("POST-JOB HOOK: Completed successfully");
 }
 
 async function appendSummary(vm: VmJobContext, correlationId: string): Promise<void> {
