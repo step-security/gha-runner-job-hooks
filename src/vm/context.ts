@@ -27,7 +27,7 @@ export function getVmJobContext() {
   const owner = getScopedOwner(ctx.owner, Config.agent.customer, Config.agent.serverName);
   const attempt = process.env.GITHUB_RUN_ATTEMPT || "";
   if (!owner || !ctx.owner || !ctx.repo || !ctx.workflow || !ctx.job || !ctx.runId || !attempt) {
-    throw new Error("Incomplete GitHub VM job context");
+    throw new Error("Required GitHub job context is missing");
   }
   return {
     kind, arch, enterprise, root, files, owner, ctx, attempt,

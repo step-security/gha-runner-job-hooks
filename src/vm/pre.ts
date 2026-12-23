@@ -20,7 +20,6 @@ export async function runVmPreJobHook(): Promise<void> {
 
       const artifactsCleared = release.rootOpened && await reconcileRuntime(vm);
       if (release.error) throw release.error;
-      if (!Config.agent.apiKey.trim()) throw new Error("STEP_API_KEY is required to start the agent");
 
       await installRelease(vm, release.candidate);
       // If there was no v2 runtime, legacy shutdown is handled by installRelease.
@@ -36,7 +35,7 @@ export async function runVmPreJobHook(): Promise<void> {
       discardCandidate(release.candidate);
     }
   } catch (error) {
-    logWarning("VM agent did not start; workflow will continue");
+    logWarning("Pre-job hook did not complete; workflow will continue");
     throw error; // the shared hook entry point preserves the fail-open exit
   }
 }
@@ -49,15 +48,20 @@ function logCorrelation(vm: VmJobContext, correlationId: string): void {
 async function stageAgent(vm: VmJobContext) {
   let rootOpened = false;
   try {
+    const missing: string[] = [];
+    if (!Config.agent.customer.trim()) missing.push("STEP_CUSTOMER");
+    if (!Config.agent.apiKey.trim()) missing.push("STEP_API_KEY");
+    if (missing.length) throw new Error(`Hook settings are missing: ${missing.join(", ")}`);
     rootOpened = openRoot(vm, true);
     return { rootOpened, candidate: await prepareRelease(vm) };
   } catch (error) {
-    // A missing release must not prevent us from checking the workflow block policy.
+    // A preparation failure must not prevent a workflow block check when a key is available.
     return { rootOpened, candidate: null, error };
   }
 }
 
 async function checkPolicy(vm: VmJobContext, correlationId: string, candidate: Candidate) {
+  if (!Config.agent.apiKey.trim()) return null;
   logInfo("PRE-JOB HOOK: Checking for policy from policy store...");
   const result = await fetchPolicyStoreConfig({
     owner: vm.owner, repo: vm.ctx.repo, workflow: vm.ctx.workflow,

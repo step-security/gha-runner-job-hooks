@@ -240,7 +240,8 @@ autostart when migrating a runner. The hook stops a compatible running legacy
 service before replacing its files. Windows requires an elevated runner,
 PowerShell, and `tar.exe`; the service is `StepSecurityAgent`.
 
-`STEP_API_KEY`, `STEP_API`, `STEP_TELEMETRY_URL`, `STEP_CUSTOMER`, and
+The v2 pre-hook requires non-empty `STEP_CUSTOMER` and `STEP_API_KEY` values
+before preparing an agent. `STEP_API`, `STEP_TELEMETRY_URL`, and
 `STEP_SERVER_NAME` keep their existing meanings. Override the default install
 root with `STEP_AGENT_ROOT` on Linux (`/home/agent`) or `STEP_AGENT_ROOT_WINDOWS`
 on Windows (`C:\agent`). Use the same absolute path for both hooks. Provision

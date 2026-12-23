@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Config } from "../lib/config";
 import { runVmPreJobHook } from "./pre";
 
@@ -15,13 +15,7 @@ const registrySetup = require("../lib/secure-registry/setup") as typeof import("
 for (const previousRuntime of [true, false]) {
   test(`pre clears job artifacts once ${previousRuntime ? "after stopping the previous runtime" : "after legacy install checks"}`, async (t) => {
     const calls: string[] = [];
-    const apiKey = Config.agent.apiKey;
-    Object.assign(Config.agent, { apiKey: "test-key" });
-    t.after(() => Object.assign(Config.agent, { apiKey }));
-    t.mock.method(context, "getVmJobContext", () => ({
-      kind: "alpha", config: "agent.json", owner: "org", attempt: "1",
-      ctx: { repo: "repo", workflow: "build.yml", runId: "42" },
-    }));
+    mockIdentity(t, "test-customer", "test-key");
     t.mock.method(context, "jobConfig", () => ({}));
     t.mock.method(artifacts, "openRoot", () => true);
     t.mock.method(artifacts, "readRuntime", () => previousRuntime ? { kind: "alpha", custom: false, tag: "old" } : undefined);
@@ -40,4 +34,31 @@ for (const previousRuntime of [true, false]) {
     const prep = previousRuntime ? ["stop previous", "clean artifacts", "install"] : ["install", "clean artifacts"];
     assert.deepEqual(calls, [...prep, "clean registry", "write config", "start", "setup registry"]);
   });
+}
+
+for (const { customer, apiKey, missing, policyChecks } of [
+  { customer: "  ", apiKey: "test-key", missing: "STEP_CUSTOMER", policyChecks: 1 },
+  { customer: "test-customer", apiKey: "  ", missing: "STEP_API_KEY", policyChecks: 0 },
+  { customer: "", apiKey: "", missing: "STEP_CUSTOMER, STEP_API_KEY", policyChecks: 0 },
+]) {
+  test(`pre skips staging and startup without ${missing}`, async (t) => {
+    mockIdentity(t, customer, apiKey);
+    t.mock.method(artifacts, "openRoot", () => assert.fail("Must not open agent directory"));
+    t.mock.method(release, "prepareRelease", () => assert.fail("Must not fetch a release"));
+    t.mock.method(runtime, "startAgent", () => assert.fail("Must not start the agent"));
+    const check = t.mock.method(policy, "fetchPolicyStoreConfig", async () => ({ status: "not_found", runPolicyEvaluation: null }));
+
+    await assert.rejects(runVmPreJobHook(), { message: `Hook settings are missing: ${missing}` });
+    assert.equal(check.mock.callCount(), policyChecks);
+  });
+}
+
+function mockIdentity(t: TestContext, customer: string, apiKey: string): void {
+  const original = { customer: Config.agent.customer, apiKey: Config.agent.apiKey };
+  Object.assign(Config.agent, { customer, apiKey });
+  t.after(() => Object.assign(Config.agent, original));
+  t.mock.method(context, "getVmJobContext", () => ({
+    kind: "alpha", config: "agent.json", owner: "org", attempt: "1",
+    ctx: { repo: "repo", workflow: "build.yml", runId: "42" },
+  }));
 }
