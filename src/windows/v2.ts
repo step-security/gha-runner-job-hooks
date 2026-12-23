@@ -48,19 +48,56 @@ export async function stopWindows(vm: VmJobContext): Promise<void> {
   if (!stopped.matched) throw new Error("Windows agent service failed to stop");
 }
 
-export function protectWindowsRoot(): void {
-  powershell(String.raw`
-    $p = 'C:\agent'
-    if ((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe agent root' }
-    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+export function protectWindowsRoot(root: string, create: boolean): boolean {
+  // Encode the path rather than interpolate it as PowerShell source.
+  const encoded = Buffer.from(root, "utf8").toString("base64");
+  const result = powershell(`
+    $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))
+    $create = $${create}
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $ancestors = [Collections.Generic.Stack[string]]::new()
+    for ($parent = [IO.Directory]::GetParent($p); $parent; $parent = $parent.Parent) {
+      $ancestors.Push($parent.FullName)
+    }
+    # Creation of siblings is allowed (for example on C:\\). Changes that can
+    # replace the directory or undermine a child's ACL are not allowed.
+    $rights = [Security.AccessControl.FileSystemRights] 'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership, WriteAttributes'
+    foreach ($dir in $ancestors) {
+      if (-not (Test-Path -LiteralPath $dir)) {
+        if (-not $create) { 'missing'; return }
+        throw 'Agent root parent directory must be provisioned'
+      }
+      $item = Get-Item -LiteralPath $dir -Force
+      if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe agent root parent' }
+      $parentAcl = Get-Acl -LiteralPath $dir
+      if ($parentAcl.GetOwner($sidType).Value -notin $trusted) { throw 'Unsafe agent root parent owner' }
+      foreach ($entry in $parentAcl.GetAccessRules($true, $true, $sidType)) {
+        if ($entry.AccessControlType -eq 'Allow' -and $entry.IdentityReference.Value -notin $trusted -and
+            -not ($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            ($entry.FileSystemRights -band $rights)) { throw 'Unsafe agent root parent permissions' }
+      }
+    }
+    if (-not (Test-Path -LiteralPath $p)) {
+      if (-not $create) { 'missing'; return }
+      $null = [IO.Directory]::CreateDirectory($p)
+    }
+    $item = Get-Item -LiteralPath $p -Force
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe agent root' }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
     foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
-      $id = [System.Security.Principal.SecurityIdentifier]::new($sid)
-      $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+      $id = [Security.Principal.SecurityIdentifier]::new($sid)
+      $rule = [Security.AccessControl.FileSystemAccessRule]::new($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
       $acl.AddAccessRule($rule)
     }
     Set-Acl -LiteralPath $p -AclObject $acl
-  `);
+    'ready'
+  `).trim();
+  if (result === "missing" && !create) return false;
+  if (result !== "ready") throw new Error("Could not protect the Windows agent root");
+  return true;
 }
 
 type Service = { State: string; PathName: string };

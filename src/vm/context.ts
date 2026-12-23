@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Config } from "../lib/config";
+import { Config, linuxAgentFiles, windowsAgentFiles, windowsAgentRuntimeRoot } from "../lib/config";
 import { getGithubRunContext, getScopedOwner, isGHES } from "../lib/github-context";
 import type { PolicyStoreConfig } from "../lib/policy";
 import { isCodeBuild } from "../linux/runtime";
@@ -15,10 +15,12 @@ export function useVmV2(): boolean {
 
 export function getVmJobContext() {
   const windows = process.platform === "win32";
-  const { root, defaultRoot, files } = windows ? Config.windows : Config.linux;
-  const kind = selectKind(windows, Config.agent.persistent, isCodeBuild(), Config.agent.variant);
   const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" && !windows ? "arm64" : null;
-  if (!arch || root !== defaultRoot) throw new Error(`VM v2 requires a supported architecture and agent root ${defaultRoot}`);
+  if (!arch) throw new Error(`Unsupported VM v2 architecture: ${process.arch}`);
+  const paths = windows ? path.win32 : path.posix;
+  const root = normalizeAgentRoot(windows ? Config.windows.root : Config.linux.root, windows);
+  const files = windows ? windowsAgentFiles(root, windowsAgentRuntimeRoot) : linuxAgentFiles(root);
+  const kind = selectKind(windows, Config.agent.persistent, isCodeBuild(), Config.agent.variant);
 
   const ctx = getGithubRunContext();
   const enterprise = isGHES();
@@ -30,9 +32,9 @@ export function getVmJobContext() {
   return {
     kind, arch, enterprise, root, files, owner, ctx, attempt,
     custom: Config.hookMode === "custom-vm",
-    config: windows ? Config.windows.files.agentConfig : Config.linux.files.agentJson,
-    state: path.join(root, ".step-vm-runtime"),
-    pidFile: path.join(root, "agent.pid"),
+    config: "agentConfig" in files ? files.agentConfig : files.agentJson,
+    state: paths.join(root, ".step-vm-runtime"),
+    pidFile: paths.join(root, "agent.pid"),
   } as const;
 }
 
@@ -85,6 +87,21 @@ export function jobConfig(
 export function selectVmV2(enabled: boolean, platform: string, mode: string, kubernetes: boolean): boolean {
   return enabled && !kubernetes && (platform === "linux" || platform === "win32") &&
     (mode === "vm" || mode === "custom-vm");
+}
+
+export function normalizeAgentRoot(input: string, windows: boolean): string {
+  const paths = windows ? path.win32 : path.posix;
+  const setting = windows ? "STEP_AGENT_ROOT_WINDOWS" : "STEP_AGENT_ROOT";
+  if (input.includes("\0") || (windows ? !/^[a-z]:[\\/]/i.test(input) : !paths.isAbsolute(input))) {
+    throw new Error(`${setting} must be an absolute path on a local drive`);
+  }
+  const root = paths.resolve(input);
+  const volume = paths.parse(root).root;
+  if (root === volume) throw new Error(`${setting} must be a dedicated directory, not the filesystem root`);
+  if (windows && root.slice(volume.length).split("\\").some((part) => /[<>:"|?*\x00-\x1f]|[. ]$/.test(part))) {
+    throw new Error(`${setting} contains an invalid path component`);
+  }
+  return root;
 }
 
 function isKubernetes(windows: boolean): boolean {

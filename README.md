@@ -241,9 +241,14 @@ service before replacing its files. Windows requires an elevated runner,
 PowerShell, and `tar.exe`; the service is `StepSecurityAgent`.
 
 `STEP_API_KEY`, `STEP_API`, `STEP_TELEMETRY_URL`, `STEP_CUSTOMER`, and
-`STEP_SERVER_NAME` keep their existing meanings. The supported agent roots are
-currently `/home/agent` and `C:\agent`, matching the released agent status and
-service paths. On Linux, `STEP_AGENT_PERSISTENT=true` enables persistent agent
+`STEP_SERVER_NAME` keep their existing meanings. Override the default install
+root with `STEP_AGENT_ROOT` on Linux (`/home/agent`) or `STEP_AGENT_ROOT_WINDOWS`
+on Windows (`C:\agent`). Use the same absolute path for both hooks. Provision
+its parent directories first; the hook rejects paths that unprivileged users
+can replace, including symbolic links and Windows reparse points. Current
+Windows agents still write readiness, completion, and logs under `C:\agent`,
+which the hooks also protect when using a different install root.
+On Linux, `STEP_AGENT_PERSISTENT=true` enables persistent agent
 behavior and selects Bravo by default. Set `STEP_AGENT_VARIANT=alpha` alongside
 it to use persistent Alpha, or set `STEP_AGENT_VARIANT=bravo` to select Bravo
 explicitly. The override does not change persistence and is ignored on Windows

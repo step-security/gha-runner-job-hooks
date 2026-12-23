@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Config } from "../lib/config";
 import { getGithubRunContext } from "../lib/github-context";
-import { jobConfig, selectKind, selectVmV2 } from "./context";
+import { jobConfig, normalizeAgentRoot, selectKind, selectVmV2 } from "./context";
 import { releaseAssetMatches, releaseStrategy } from "./release";
 import { completionSignal } from "./runtime";
 
@@ -28,6 +28,13 @@ test("explicit Linux variant is independent of persistence and does not override
   assert.equal(selectKind(false, true, true, "alpha"), "bravo");
   assert.equal(selectKind(true, false, false, "alpha"), "windows");
   assert.throws(() => selectKind(false, true, false, "unknown"), /STEP_AGENT_VARIANT must be alpha or bravo/);
+});
+
+test("agent roots must be absolute, dedicated directories", () => {
+  assert.throws(() => normalizeAgentRoot("agent", false), /STEP_AGENT_ROOT must be an absolute path/);
+  assert.throws(() => normalizeAgentRoot("/", false), /not the filesystem root/);
+  assert.throws(() => normalizeAgentRoot("D:agent", true), /STEP_AGENT_ROOT_WINDOWS must be an absolute path/);
+  assert.throws(() => normalizeAgentRoot("D:\\", true), /not the filesystem root/);
 });
 
 test("selects a release asset by variant, platform, and architecture", () => {

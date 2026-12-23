@@ -10,7 +10,8 @@ const commands = require("../vm/commands") as typeof import("../vm/commands");
 const common = require("../lib/common") as typeof import("../lib/common");
 const cp = require("node:child_process") as typeof import("node:child_process");
 const fs = require("node:fs") as typeof import("node:fs");
-const binary = "/home/agent/agent";
+const rootPath = "/opt/step-security/agent";
+const binary = `${rootPath}/agent`;
 const agentPid = 1234;
 
 for (const kind of ["alpha", "bravo"] as const) {
@@ -51,7 +52,7 @@ for (const kind of ["alpha", "bravo"] as const) {
   });
 }
 
-test("stops a compatible legacy agent.service before taking over its files", async (t) => {
+test("stops a compatible legacy agent.service at the configured root", async (t) => {
   const { vm, changes } = fakeService(t, { running: true, executable: binary });
   await prepareLinuxInstall(vm);
   assert.deepEqual(changes, [["stop", "agent.service"]]);
@@ -83,7 +84,7 @@ function settings(t: TestContext, kind: "alpha" | "bravo") {
   const root = fs.mkdtempSync(join(tmpdir(), "vm-v2-linux-test-"));
   t.after(() => fs.rmSync(root, { force: true, recursive: true }));
   return {
-    kind, root: Config.linux.defaultRoot, pidFile: join(root, "agent.pid"),
+    kind, root: rootPath, pidFile: join(root, "agent.pid"),
     files: { ...Config.linux.files, agentBinary: binary, agentStdout: `${root}/agent.stdout` },
   } as const;
 }

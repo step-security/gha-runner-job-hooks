@@ -63,9 +63,9 @@ export function signalLinuxJobEnd(vm: LinuxAgentPaths, fileSignal: boolean): voi
 }
 
 async function stopLegacyAgent(vm: LinuxAgentPaths): Promise<void> {
-  const { active, matches, pid } = legacyService();
+  const { active, executable, pid } = legacyService();
   if (!active) return;
-  if (!matches || !pid) throw new Error("Cannot verify the active legacy agent service");
+  if (executable !== vm.files.agentBinary || !pid) throw new Error("Cannot verify the active legacy agent service");
 
   const previousPid = readPid(vm);
   if (previousPid !== pid && isAgentProcess(vm, previousPid)) {
@@ -87,7 +87,7 @@ function legacyService() {
   if (!loadState || !activeState) throw new Error("Could not verify Alpha service state");
   return {
     active: activeState !== "inactive" && activeState !== "failed",
-    matches: /^ExecStart=.*\bpath=\/home\/agent\/agent\s*;/m.test(result),
+    executable: /^ExecStart=\{\s*path=(.*?)\s+;/m.exec(result)?.[1],
     pid: Number(/^MainPID=(\d+)$/m.exec(result)?.[1]) || undefined,
   };
 }

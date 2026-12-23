@@ -20,17 +20,47 @@ test("persistent Alpha is selected and configured from the runner environment", 
     Object.defineProperty(process, "platform", { value: "linux" });
     const { getVmJobContext, jobConfig } = require(process.argv[1]);
     const vm = getVmJobContext();
-    console.log(JSON.stringify({ kind: vm.kind, persistent: jobConfig(vm, "job-id", null).is_persistent }));
+    console.log(JSON.stringify({ kind: vm.kind, root: vm.root, config: vm.config, persistent: jobConfig(vm, "job-id", null).is_persistent }));
   `, path.join(__dirname, "context.js")], {
     encoding: "utf8",
     env: {
       STEP_HOOK_V2: "true", STEP_AGENT_VARIANT: "alpha", STEP_AGENT_PERSISTENT: "true",
+      STEP_AGENT_ROOT: "/opt/step-security/agent/",
       GITHUB_REPOSITORY: "test-org/widgets", GITHUB_WORKFLOW_REF: "test-org/widgets/.github/workflows/test.yml@refs/heads/main",
       GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "test",
     },
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { kind: "alpha", persistent: true });
+  assert.deepEqual(JSON.parse(result.stdout), {
+    kind: "alpha", root: "/opt/step-security/agent", config: "/opt/step-security/agent/agent.json", persistent: true,
+  });
+});
+
+test("Windows custom root changes the install paths, not the released agent's runtime paths", () => {
+  const root = "D:\\Step Security\\Agent";
+  const result = spawnSync(process.execPath, ["-e", `
+    Object.defineProperty(process, "platform", { value: "win32" });
+    Object.defineProperty(process, "arch", { value: "x64" });
+    const { Config } = require(process.argv[2]);
+    const { getVmJobContext } = require(process.argv[1]);
+    const vm = getVmJobContext();
+    console.log(JSON.stringify({ install: vm.root, binary: vm.files.agentBinary, config: vm.config,
+      state: vm.state, status: vm.files.agentStatus, done: vm.files.agentDone, log: vm.files.agentLog,
+      legacyStatus: Config.windows.files.agentStatus }));
+  `, path.join(__dirname, "context.js"), path.join(__dirname, "../lib/config.js")], {
+    encoding: "utf8",
+    env: {
+      STEP_HOOK_V2: "true", STEP_AGENT_ROOT_WINDOWS: root + "\\",
+      GITHUB_REPOSITORY: "test-org/widgets", GITHUB_WORKFLOW_REF: "test-org/widgets/.github/workflows/test.yml@refs/heads/main",
+      GITHUB_RUN_ID: "42", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "test",
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    install: root, binary: root + "\\agent.exe", config: root + "\\config.json", state: root + "\\.step-vm-runtime",
+    status: "C:\\agent\\agent.status", done: "C:\\agent\\done.json", log: "C:\\agent\\agent.log",
+    legacyStatus: root + "\\\\agent.status",
+  });
 });
 
 type Scenario = {
