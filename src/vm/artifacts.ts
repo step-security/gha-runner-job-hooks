@@ -1,19 +1,18 @@
 import * as fs from "node:fs";
-import { posix } from "node:path";
 import { windowsAgentRuntimeRoot } from "../lib/config";
 import { readJsonFile } from "../lib/files";
 import type { Kind, VmJobContext } from "./context";
-import { protectWindowsRoot } from "../windows/v2";
 
 export type Runtime = { kind: Kind; custom: boolean; tag: string };
 
 export function openRoot(vm: VmJobContext, create: boolean): boolean {
-  if (vm.kind !== "windows") return openLinuxRoot(vm.root, create);
-  if (!protectWindowsRoot(vm.root, create)) return false;
-  // The Windows service accepts a custom --config path, but released agents
-  // still write their readiness, completion and log files to C:\agent.
-  if (vm.root.toLowerCase() !== windowsAgentRuntimeRoot.toLowerCase()) {
-    protectWindowsRoot(windowsAgentRuntimeRoot, create);
+  if (vm.kind !== "windows" && process.geteuid?.() !== 0) {
+    throw new Error("Linux VM hooks must run as root");
+  }
+  if (!openDirectory(vm.root, create)) return false;
+  // Released Windows agents write lifecycle files to C:\agent even with a custom install root.
+  if (vm.kind === "windows" && vm.root.toLowerCase() !== windowsAgentRuntimeRoot.toLowerCase()) {
+    openDirectory(windowsAgentRuntimeRoot, create);
   }
   return true;
 }
@@ -79,24 +78,13 @@ function isKind(value: unknown): value is Kind {
   return value === "windows" || value === "alpha" || value === "bravo";
 }
 
-function openLinuxRoot(root: string, create: boolean): boolean {
-  if (process.geteuid?.() !== 0) throw new Error("Linux VM hooks must run as root");
-  const directories = [root];
-  for (let parent = posix.dirname(root); parent !== directories[0]; parent = posix.dirname(parent)) {
-    directories.unshift(parent);
-  }
-
-  for (const dir of directories) {
-    let info = fs.lstatSync(dir, { throwIfNoEntry: false });
-    if (!info) {
-      if (!create) return false;
-      if (dir !== root) throw new Error(`Agent root parent directory must be provisioned: ${dir}`);
-      fs.mkdirSync(dir, { mode: 0o700 });
-      info = fs.lstatSync(dir);
-    }
-    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== 0 || (info.mode & 0o022)) {
-      throw new Error(`Agent root and its parents must be real, root-owned directories not writable by other users: ${dir}`);
-    }
+function openDirectory(root: string, create: boolean): boolean {
+  const info = fs.lstatSync(root, { throwIfNoEntry: false });
+  if (!info) {
+    if (!create) return false;
+    fs.mkdirSync(root, { mode: 0o700 });
+  } else if (!info.isDirectory()) {
+    throw new Error(`Agent root must be a directory: ${root}`);
   }
   return true;
 }

@@ -244,10 +244,10 @@ PowerShell, and `tar.exe`; the service is `StepSecurityAgent`.
 `STEP_SERVER_NAME` keep their existing meanings. Override the default install
 root with `STEP_AGENT_ROOT` on Linux (`/home/agent`) or `STEP_AGENT_ROOT_WINDOWS`
 on Windows (`C:\agent`). Use the same absolute path for both hooks. Provision
-its parent directories first; the hook rejects paths that unprivileged users
-can replace, including symbolic links and Windows reparse points. Current
-Windows agents still write readiness, completion, and logs under `C:\agent`,
-which the hooks also protect when using a different install root.
+its parent directories first. The hook does not enforce directory ownership,
+permissions, or ACLs; provision the agent directories and their parents so jobs
+cannot modify or replace them. Current Windows agents still write readiness,
+completion, and logs under `C:\agent`, even when using a different install root.
 On Linux, `STEP_AGENT_PERSISTENT=true` enables persistent agent
 behavior and selects Bravo by default. Set `STEP_AGENT_VARIANT=alpha` alongside
 it to use persistent Alpha, or set `STEP_AGENT_VARIANT=bravo` to select Bravo
