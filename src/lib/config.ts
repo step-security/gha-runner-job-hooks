@@ -1,5 +1,7 @@
+// Released Windows agents write lifecycle files here even with a custom --config path.
+export const windowsAgentRuntimeRoot = "C:\\agent";
 const linuxRoot = process.env.STEP_AGENT_ROOT || "/home/agent";
-const windowsRoot = process.env.STEP_AGENT_ROOT_WINDOWS || "C:\\agent";
+const windowsRoot = process.env.STEP_AGENT_ROOT_WINDOWS || windowsAgentRuntimeRoot;
 const macosRoot = process.env.STEP_AGENT_ROOT_MACOS || "/opt/step-security";
 
 const DEFAULT_API_URL = "https://agent.api.stepsecurity.io/v1";
@@ -43,9 +45,13 @@ export const Config = {
     // The agent tar is baked into the VM image under the agent root, so the
     // hooks install it from there instead of downloading the latest release.
     baked: readBooleanEnv("STEP_AGENT_BAKED", false),
+    autoUpdate: readBooleanEnv("STEP_AGENT_AUTO_UPDATE", false),
+    persistent: readBooleanEnv("STEP_AGENT_PERSISTENT", false),
+    variant: process.env.STEP_AGENT_VARIANT?.trim(),
   },
 
   hooks: {
+    vmV2: readBooleanEnv("STEP_HOOK_V2", false),
     retry: {
       timeoutMs: readPositiveIntegerEnv(
         "STEP_HOOK_CONNECT_TIMEOUT_MS",
@@ -95,17 +101,7 @@ export const Config = {
   linux: {
     root: linuxRoot,
     serviceName: "agent.service",
-
-    files: {
-      agentJson: `${linuxRoot}/agent.json`,
-      agentStatus: `${linuxRoot}/agent.status`,
-      agentDone: `${linuxRoot}/done.json`,
-      agentLog: `${linuxRoot}/agent.log`,
-      agentStdout: `${linuxRoot}/agent.stdout`,
-      agentBinary: `${linuxRoot}/agent`,
-      postEvent: `${linuxRoot}/post_event.json`,
-      lockfile: `${linuxRoot}/agent.lock`,
-    },
+    files: linuxAgentFiles(linuxRoot),
   },
 
   macos: {
@@ -125,22 +121,40 @@ export const Config = {
   windows: {
     root: windowsRoot,
     serviceName: "StepSecurityAgent",
-
-    files: {
-      agentJson: `${windowsRoot}\\agent.json`,
-      agentConfig: `${windowsRoot}\\config.json`,
-      agentStatus: `${windowsRoot}\\agent.status`,
-      agentDone: `${windowsRoot}\\done.json`,
-      agentLog: `${windowsRoot}\\agent.log`,
-      ready(correlationId: string): string {
-        return `${windowsRoot}\\prejob_policy_ready_${correlationId}.json`;
-      },
-      cleanupDone(nonce: string): string {
-        return `${windowsRoot}\\postjob_cleanup_done_${nonce}.json`;
-      },
-    },
+    files: windowsAgentFiles(windowsRoot),
   },
 } as const;
+
+export function linuxAgentFiles(root: string) {
+  return {
+    agentJson: `${root}/agent.json`,
+    agentStatus: `${root}/agent.status`,
+    agentDone: `${root}/done.json`,
+    agentLog: `${root}/agent.log`,
+    agentStdout: `${root}/agent.stdout`,
+    agentBinary: `${root}/agent`,
+    postEvent: `${root}/post_event.json`,
+    lockfile: `${root}/agent.lock`,
+  } as const;
+}
+
+export function windowsAgentFiles(root: string, runtimeRoot = root) {
+  return {
+    agentJson: `${root}\\agent.json`,
+    agentConfig: `${root}\\config.json`,
+    agentStatus: `${runtimeRoot}\\agent.status`,
+    agentDone: `${runtimeRoot}\\done.json`,
+    agentLog: `${runtimeRoot}\\agent.log`,
+    agentBinary: `${root}\\agent.exe`,
+    postEvent: `${runtimeRoot}\\post_event.json`,
+    ready(correlationId: string): string {
+      return `${root}\\prejob_policy_ready_${correlationId}.json`;
+    },
+    cleanupDone(nonce: string): string {
+      return `${root}\\postjob_cleanup_done_${nonce}.json`;
+    },
+  } as const;
+}
 
 function readPositiveIntegerEnv(name: string, fallback: number): number {
   return readIntegerEnv(name, fallback, (value) => value > 0);

@@ -22,6 +22,11 @@
 
 # --- Hook configuration -----------------------------------------------------
 export STEP_HOOK_MODE="vm" # vm | k8s | custom-vm
+# Optional: select the v2 lifecycle for both phases on a standalone VM.
+# export STEP_HOOK_V2="true"
+# VM v2 on Linux: override agent selection independently of persistence.
+# export STEP_AGENT_VARIANT="alpha" # alpha | bravo; ignored on CodeBuild
+# export STEP_AGENT_PERSISTENT="true"
 export STEP_AGENT_ROOT="/home/agent"
 # Agent identity, required on ephemeral GHES / CodeBuild runners where the hooks
 # install the agent (server name is GHES-only).

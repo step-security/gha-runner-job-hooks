@@ -7,6 +7,8 @@ import { runLinuxPreJobHook } from "./linux/pre";
 import { runMacOSPreJobHook } from "./macos/pre";
 import { runWindowsPreJobHook } from "./windows/pre";
 import { HookVersion } from "./version";
+import { useVmV2 } from "./vm/context";
+import { runVmPreJobHook } from "./vm/pre";
 
 async function main(): Promise<void> {
   console.log("[StepSecurity] pre job-hook"); // marker log
@@ -15,6 +17,11 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (detectProvider(argv) === "gitlab") {
     await runGitlabPreJobHook(argv);
+    return;
+  }
+
+  if (useVmV2()) {
+    await runVmPreJobHook();
     return;
   }
 
