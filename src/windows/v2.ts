@@ -1,7 +1,10 @@
-import { waitForCondition } from "../lib/common";
-import { Config } from "../lib/config";
+import { logInfo, logWarning, waitForCondition, waitForFile } from "../lib/common";
+import { Config, windowsAgentFiles, windowsAgentRuntimeRoot } from "../lib/config";
+import { removeFileIfExists } from "../lib/files";
+import { emitWindowsMarker } from "../lib/markers";
 import { command, powershell } from "../vm/commands";
 import type { VmJobContext } from "../vm/context";
+import { prejobPolicySignal } from "./scope";
 
 const { serviceName } = Config.windows;
 
@@ -23,6 +26,23 @@ export function startWindows(vm: VmJobContext): void {
     command("sc.exe", ["create", name, "binPath=", binPath, "start=", "demand"]);
   }
   command("sc.exe", ["start", name]);
+}
+
+export async function signalWindowsPreJobPolicy(vm: VmJobContext, correlationId: string): Promise<void> {
+  const { repo, workflow, runId } = vm.ctx;
+  // Released agents write the acknowledgment under C:\\agent even with a custom root.
+  const ready = windowsAgentFiles(windowsAgentRuntimeRoot).ready(correlationId);
+  try {
+    emitWindowsMarker(prejobPolicySignal(vm.owner, repo, workflow, runId, correlationId));
+    if (await waitForFile(ready, 60, 1000)) {
+      removeFileIfExists(ready);
+      logInfo("Windows agent finished processing pre-job policy");
+    } else {
+      logWarning("Windows pre-job policy acknowledgment timed out; workflow will continue");
+    }
+  } catch {
+    logWarning("Could not complete Windows pre-job policy signaling; workflow will continue");
+  }
 }
 
 export function signalWindowsJobEnd(): void {

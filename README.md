@@ -267,8 +267,12 @@ a usable baked fallback is available, startup fails open. Provision optional
 custom-image flags supported by the release through policy and runner context,
 not a legacy config template.
 
-Pre evaluates cancellation, starts with the current policy or audit fallback,
-and enables secure-registry only after readiness. Startup failures are
+Pre evaluates cancellation before startup. Linux starts with the current
+policy or audit fallback. Windows starts in audit, then uses the legacy
+`step_policy_prejob_…` marker so the agent fetches the policy and reports it
+to Insights. The Windows acknowledgment means the handler finished, not
+that enforcement succeeded. Pre enables secure-registry after initialization
+and the Windows policy wait. Startup failures are
 fail-open. On nonpersistent Linux (`STEP_AGENT_PERSISTENT=false` or unset),
 post finalizes without stopping the agent or deleting its files. Bravo uses
 `step_policy_jobend`; Alpha keeps its existing completion signal. Use this

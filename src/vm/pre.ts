@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { logInfo, logWarning } from "../lib/common";
 import { Config } from "../lib/config";
 import { AGENT_LOG_GROUP, printFileGroup } from "../lib/files";
-import { fetchPolicyStoreConfig, handleBlockedRunPolicyEvaluation, type PolicyStoreConfig } from "../lib/policy";
+import { fetchPolicyStoreConfig, fetchWorkflowPolicyCheck, handleBlockedRunPolicyEvaluation, type PolicyStoreConfig } from "../lib/policy";
 import { cleanupSecureRegistry, setupSecureRegistry } from "../lib/secure-registry";
+import { signalWindowsPreJobPolicy } from "../windows/v2";
 import { cleanupArtifacts, openRoot, writeJobFile } from "./artifacts";
 import { jobConfig, getVmJobContext, type VmJobContext } from "./context";
 import { discardCandidate, installRelease, prepareRelease, type Candidate } from "./release";
@@ -16,7 +17,7 @@ export async function runVmPreJobHook(): Promise<void> {
     try {
       const correlationId = randomUUID();
       logCorrelation(vm, correlationId);
-      const policy = await checkPolicy(vm, correlationId, release.candidate);
+      const { config, secureRegistryEnabled } = await checkPolicy(vm, correlationId, release.candidate);
 
       const artifactsCleared = release.rootOpened && await reconcileRuntime(vm);
       if (release.error) throw release.error;
@@ -25,9 +26,10 @@ export async function runVmPreJobHook(): Promise<void> {
       // If there was no v2 runtime, legacy shutdown is handled by installRelease.
       if (!artifactsCleared) cleanupArtifacts(vm);
       await cleanupSecureRegistry().catch(() => logWarning("Could not reconcile prior secure-registry state"));
-      await configureAndStartAgent(vm, correlationId, policy);
+      await configureAndStartAgent(vm, correlationId, config);
+      if (vm.kind === "windows") await signalWindowsPreJobPolicy(vm, correlationId);
       await setupSecureRegistry({
-        enabled: policy?.secureRegistryEnabled === true, correlationId, apiKey: Config.agent.apiKey,
+        enabled: secureRegistryEnabled, correlationId, apiKey: Config.agent.apiKey,
       });
 
       logInfo("PRE-JOB HOOK: completed successfully");
@@ -61,24 +63,38 @@ async function stageAgent(vm: VmJobContext) {
 }
 
 async function checkPolicy(vm: VmJobContext, correlationId: string, candidate: Candidate) {
-  if (!Config.agent.apiKey.trim()) return null;
-  logInfo("PRE-JOB HOOK: Checking for policy from policy store...");
-  const result = await fetchPolicyStoreConfig({
+  const params = {
     owner: vm.owner, repo: vm.ctx.repo, workflow: vm.ctx.workflow,
-    runId: vm.ctx.runId, runAttempt: vm.attempt, correlationId, apiKey: Config.agent.apiKey,
-  }).catch(() => ({ status: "error", runPolicyEvaluation: null } as const));
+    runId: vm.ctx.runId, runAttempt: vm.attempt, correlationId,
+  };
+  const noPolicy = { config: null, secureRegistryEnabled: false };
+  if (!Config.agent.apiKey.trim()) return noPolicy;
 
-  // The block handler exits the process, so discard the candidate first.
-  if (result.runPolicyEvaluation?.conclusion === "block") discardCandidate(candidate);
-  handleBlockedRunPolicyEvaluation(result.runPolicyEvaluation);
+  logInfo("PRE-JOB HOOK: Checking for policy from policy store...");
+  if (vm.kind === "windows") {
+    const check = await fetchWorkflowPolicyCheck(params, Config.hooks.retry, { windowsErrorStyle: true });
+    cancelBlockedRun(check.runPolicyEvaluation, candidate);
+    // The marker lets the Windows agent fetch and report the applied policy.
+    return { config: null, secureRegistryEnabled: check.secureRegistryEnabled };
+  }
+
+  const result = await fetchPolicyStoreConfig({ ...params, apiKey: Config.agent.apiKey })
+    .catch(() => ({ status: "error", runPolicyEvaluation: null } as const));
+  cancelBlockedRun(result.runPolicyEvaluation, candidate);
 
   if (result.status === "found") {
     logInfo(`Policy found: ${result.config.policyName}`);
-    return result.config;
+    return { config: result.config, secureRegistryEnabled: result.config.secureRegistryEnabled === true };
   }
   if (result.status === "error") logWarning("Policy Store unavailable; using audit mode");
   else logInfo("No policy configured from Policy Store");
-  return null;
+  return noPolicy;
+}
+
+function cancelBlockedRun(evaluation: Parameters<typeof handleBlockedRunPolicyEvaluation>[0], candidate: Candidate): void {
+  // The block handler exits the process, so discard the candidate first.
+  if (evaluation?.conclusion === "block") discardCandidate(candidate);
+  handleBlockedRunPolicyEvaluation(evaluation);
 }
 
 async function configureAndStartAgent(vm: VmJobContext, correlationId: string, policy: PolicyStoreConfig | null): Promise<void> {
