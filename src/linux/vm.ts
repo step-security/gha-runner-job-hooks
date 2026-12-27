@@ -17,6 +17,7 @@ import {
   updateLinuxAgentJsonForJob,
 } from "../lib/agent-json";
 import { emitLinuxMarker } from "../lib/markers";
+import { waitAfterPolicySignal, waitForPathRules } from "../lib/path-rules";
 import {
   fetchWorkflowPolicyCheck,
   handleBlockedRunPolicyEvaluation,
@@ -52,7 +53,7 @@ export async function runPersistentPreHook(): Promise<void> {
     runId: ctx.runId,
     correlationId,
   };
-  const { hasPolicy, secureRegistryEnabled, runPolicyEvaluation } =
+  const { hasPolicy, secureRegistryEnabled, pathRulesMode, runPolicyEvaluation } =
     await fetchWorkflowPolicyCheck(policyParams, Config.hooks.retry);
 
   handleBlockedRunPolicyEvaluation(runPolicyEvaluation);
@@ -87,6 +88,11 @@ export async function runPersistentPreHook(): Promise<void> {
     logWarning(`${Config.linux.files.agentStatus} did not appear before timeout`);
   }
 
+  // The agent fetches the policy when it starts (has_prejob_policy).
+  if (hasPolicy) {
+    await waitForPathRules(pathRulesMode, correlationId);
+  }
+
   await setupVmSecureRegistry(secureRegistryEnabled, correlationId);
 
   logInfo("PRE-JOB HOOK: completed successfully");
@@ -110,7 +116,7 @@ export async function runEphemeralPreHook(): Promise<void> {
     runId: ctx.runId,
     correlationId,
   };
-  const { hasPolicy, secureRegistryEnabled, runPolicyEvaluation } =
+  const { hasPolicy, secureRegistryEnabled, pathRulesMode, runPolicyEvaluation } =
     await fetchWorkflowPolicyCheck(policyParams, Config.hooks.retry);
 
   handleBlockedRunPolicyEvaluation(runPolicyEvaluation);
@@ -124,7 +130,7 @@ export async function runEphemeralPreHook(): Promise<void> {
       `${ctx.githubRepository}/${ctx.workflow}/${ctx.runId}`,
     );
     emitLinuxMarker(echoCommand, `step_policy_prejob_${encoded}`);
-    await sleep(3000);
+    await waitAfterPolicySignal(pathRulesMode, correlationId);
   } else {
     logInfo("No policy configured from policy store");
   }

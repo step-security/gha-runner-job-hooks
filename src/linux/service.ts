@@ -76,5 +76,9 @@ export function removeLinuxJobStateFiles(): void {
   if (removeFileIfExists(Config.linux.files.lockfile)) {
     logInfo(`Deleted state file: ${Config.linux.files.lockfile}`);
   }
+
+  if (removeFileIfExists(Config.linux.files.pathRulesStatus)) {
+    logInfo(`Deleted state file: ${Config.linux.files.pathRulesStatus}`);
+  }
   
 }
