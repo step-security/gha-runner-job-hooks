@@ -15,9 +15,9 @@ const target = require("../lib/target-version") as typeof import("../lib/target-
 const commands = require("./commands") as typeof import("./commands");
 const common = require("../lib/common") as typeof import("../lib/common");
 
-test("a disabled policy on an unbaked VM does not stage a public release", async (t) => {
+test("an unavailable target on an unbaked VM does not stage a public release", async (t) => {
   const { vm, lookup } = fixture(t, false, false);
-  await assert.rejects(prepareRelease(vm), { code: "POLICY_DISABLED" });
+  await assert.rejects(prepareRelease(vm), { code: "TARGET_UNAVAILABLE" });
   assert.equal(lookup.mock.callCount(), 1);
   assert.deepEqual(fs.readdirSync(vm.root), []);
 });
@@ -44,8 +44,8 @@ test("explicit baked-only archive does not need a sidecar or API lookup", async 
   discardCandidate(staged);
 });
 
-test("custom VM uses its provisioned binary when the target lookup fails", async (t) => {
-  const { vm } = fixture(t, false, true);
+test("custom VM uses its provisioned binary after a generic HTTP lookup failure", async (t) => {
+  const { vm } = fixture(t, false, true, new TargetVersionError(503, "HTTP_ERROR"));
   fs.writeFileSync(vm.files.agentBinary, "provisioned binary");
   assert.equal(await prepareRelease({ ...vm, custom: true }), null);
 });
@@ -75,7 +75,12 @@ test("custom VM fallback keeps the image binary across a successful policy updat
   discardCandidate(fallback);
 });
 
-function fixture(t: TestContext, baked: boolean, autoUpdate: boolean) {
+function fixture(
+  t: TestContext,
+  baked: boolean,
+  autoUpdate: boolean,
+  lookupError = new TargetVersionError(409, "TARGET_UNAVAILABLE"),
+) {
   const root = fs.mkdtempSync(join(tmpdir(), "vm-release-"));
   const old = { baked: Config.agent.baked, autoUpdate: Config.agent.autoUpdate };
   Object.assign(Config.agent, { baked, autoUpdate });
@@ -88,7 +93,7 @@ function fixture(t: TestContext, baked: boolean, autoUpdate: boolean) {
     files: { ...Config.linux.files, agentBinary: `${root}/agent` },
   } as VmJobContext;
   const lookup = t.mock.method(target, "fetchTargetVersion", async () => {
-    throw new TargetVersionError(409, "POLICY_DISABLED");
+    throw lookupError;
   });
   t.mock.method(common, "getWithRetry", () => assert.fail("Unexpected public metadata request"));
   t.mock.method(common, "httpDownload", () => assert.fail("Unexpected remote archive download"));

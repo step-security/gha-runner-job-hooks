@@ -30,11 +30,15 @@ for (const [tuple, tag, assetName] of [
   });
 }
 
-for (const code of ["POLICY_DISABLED", "TARGET_UNAVAILABLE"]) {
-  test(`does not fall back to public latest when the API returns ${code}`, async (t) => {
-    const get = t.mock.method(common, "getWithRetry", async () => ({ statusCode: 409, body: JSON.stringify({ code }) }));
+for (const [statusCode, apiCode, expectedCode] of [
+  [409, "TARGET_UNAVAILABLE", "TARGET_UNAVAILABLE"],
+  [409, "UNKNOWN_CONFLICT", "HTTP_ERROR"],
+  [503, "TARGET_UNAVAILABLE", "HTTP_ERROR"],
+] as const) {
+  test(`classifies target lookup failure ${statusCode}/${apiCode} as ${expectedCode}`, async (t) => {
+    const get = t.mock.method(common, "getWithRetry", async () => ({ statusCode, body: JSON.stringify({ code: apiCode }) }));
     await assert.rejects(fetchTargetVersion(request), (error) =>
-      error instanceof TargetVersionError && error.code === code && error.statusCode === 409);
+      error instanceof TargetVersionError && error.code === expectedCode && error.statusCode === statusCode);
     assert.equal(get.mock.callCount(), 1);
   });
 }

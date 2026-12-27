@@ -30,7 +30,7 @@ export async function fetchTargetVersion(request: TargetRequest): Promise<{ tag:
   if (response.statusCode !== 200) {
     const code = parseBody(response.body)?.code;
     throw new TargetVersionError(response.statusCode,
-      response.statusCode === 409 && (code === "POLICY_DISABLED" || code === "TARGET_UNAVAILABLE") ? code : "HTTP_ERROR");
+      response.statusCode === 409 && code === "TARGET_UNAVAILABLE" ? code : "HTTP_ERROR");
   }
 
   const release = parseBody(response.body);
