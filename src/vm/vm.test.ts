@@ -46,10 +46,10 @@ test("selects a release asset by variant, platform, and architecture", () => {
   assert.equal(releaseAssetMatches("../harden-runner_1.9.3_linux_amd64.tar.gz", "alpha", "amd64"), false);
 });
 
-test("custom images imply baked binaries and portable baked VMs use archives", () => {
+test("custom images and ordinary baked VMs use local agents unless auto-update is enabled", () => {
   assert.equal(releaseStrategy(false, false, false), "target");
   assert.equal(releaseStrategy(false, false, true), "target");
-  assert.equal(releaseStrategy(false, true, false), "archive");
+  assert.equal(releaseStrategy(false, true, false), "baked");
   assert.equal(releaseStrategy(false, true, true), "target");
   assert.equal(releaseStrategy(true, false, false), "image");
   assert.equal(releaseStrategy(true, true, false), "image");

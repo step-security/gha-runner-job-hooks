@@ -35,6 +35,17 @@ test("archive fallback requires the matching sidecar when the target lookup fail
   discardCandidate(staged);
 });
 
+test("a baked-only VM reuses the local binary without an archive or API lookup", async (t) => {
+  const { vm, archive, lookup } = fixture(t, true, false);
+  fs.writeFileSync(vm.files.agentBinary, "provisioned binary", { mode: 0o755 });
+
+  assert.equal(await prepareRelease(vm), null);
+  fs.writeFileSync(archive, "unused archive");
+  assert.equal(await prepareRelease(vm), null);
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(fs.readFileSync(vm.files.agentBinary, "utf8"), "provisioned binary");
+});
+
 test("explicit baked-only archive does not need a sidecar or API lookup", async (t) => {
   const { vm, archive, lookup } = fixture(t, true, false);
   fs.writeFileSync(archive, "provisioned archive");

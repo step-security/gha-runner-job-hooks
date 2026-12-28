@@ -15,7 +15,10 @@ export type Candidate = ({ dir: string; binary: string } &
 export async function prepareRelease(vm: VmJobContext): Promise<Candidate> {
   const strategy = releaseStrategy(vm.custom, Config.agent.baked, Config.agent.autoUpdate);
   if (strategy === "image") return preparedImage(vm);
-  if (strategy === "archive") return extract(vm, bakedArchive(vm));
+  if (strategy === "baked") {
+    if (fs.lstatSync(vm.files.agentBinary, { throwIfNoEntry: false })?.isFile()) return null;
+    return extract(vm, bakedArchive(vm));
+  }
   if (Config.agent.autoUpdate) logInfo("event=agent_auto_update_status enabled=true");
   try {
     return await downloadTarget(vm);
@@ -60,7 +63,7 @@ export function discardCandidate(candidate: Candidate): void {
 
 export function releaseStrategy(custom: boolean, baked: boolean, autoUpdate: boolean) {
   if (autoUpdate) return "target";
-  return custom ? "image" : baked ? "archive" : "target";
+  return custom ? "image" : baked ? "baked" : "target";
 }
 
 export function releaseAssetMatches(name: string, kind: Kind, arch: string): boolean {

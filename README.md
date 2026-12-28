@@ -255,9 +255,11 @@ it to use persistent Alpha, or set `STEP_AGENT_VARIANT=bravo` to select Bravo
 explicitly. The override does not change persistence and is ignored on Windows
 and CodeBuild. Provision the matching agent variant when using a baked agent.
 Use tracer-only mode for Linux. `STEP_HOOK_MODE=custom-vm`
-uses the baked executable. `STEP_AGENT_BAKED=true` on an ordinary VM uses a
-verified-at-provisioning release archive in the root. Ordinary VMs without a
-baked agent always use the authenticated Agent API `target-version` endpoint.
+uses the baked executable. With auto-update off, `STEP_AGENT_BAKED=true` on
+an ordinary VM uses the agent executable already in the configured root. If
+it is missing, the hook extracts the release archive verified at provisioning.
+Ordinary VMs without a baked agent always use the authenticated Agent API
+`target-version` endpoint.
 On baked or custom VMs, `STEP_AGENT_AUTO_UPDATE=true` tries the policy-selected
 release first. An archive used as fallback must have a matching `.sha256`
 sidecar containing the hex digest; custom VMs retain their original baked
