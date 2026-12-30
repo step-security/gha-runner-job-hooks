@@ -48,14 +48,17 @@ export function printFileGroup(filePath: string, groupTitle: string): boolean {
     return false;
   }
 
-  const content = fs.readFileSync(filePath, "utf8");
+  printLogGroup(fs.readFileSync(filePath, "utf8"), groupTitle);
+  return true;
+}
+
+export function printLogGroup(content: string, groupTitle: string): void {
   console.log(`::group::${groupTitle}`);
   process.stdout.write(content);
   if (!content.endsWith("\n")) {
     process.stdout.write("\n");
   }
   console.log("::endgroup::");
-  return true;
 }
 
 // Print a file's contents to stdout, equivalent to `Get-Content <file>`.

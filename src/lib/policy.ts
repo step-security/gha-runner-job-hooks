@@ -51,6 +51,7 @@ export type WorkflowPolicyCheckParams = {
   workflow: string;
   runId: string;
   correlationId: string;
+  runAttempt?: string;
 };
 
 // The Linux/ARC shells and the Windows hooks log policy-check failures
@@ -75,6 +76,7 @@ export async function fetchWorkflowPolicyCheck(
   url.searchParams.append("run_id", params.runId);
   url.searchParams.append("correlationId", params.correlationId);
   url.searchParams.append("evaluate_run_policies", "true");
+  if (params.runAttempt) url.searchParams.append("run_attempt", params.runAttempt);
 
   logInfo(`Policy store request URL: ${url.toString()}`);
 
@@ -151,6 +153,7 @@ export async function fetchPolicyStoreConfig(
     runId: string;
     correlationId: string;
     apiKey: string;
+    runAttempt?: string;
   },
 ): Promise<PolicyStoreFetchResult> {
   if (!params.apiKey) {
@@ -164,6 +167,7 @@ export async function fetchPolicyStoreConfig(
   url.searchParams.append("run_id", params.runId);
   url.searchParams.append("correlationId", params.correlationId);
   url.searchParams.append("evaluate_run_policies", "true");
+  if (params.runAttempt) url.searchParams.append("run_attempt", params.runAttempt);
 
   logInfo(`Policy fetch URL: ${url.toString()}`);
 

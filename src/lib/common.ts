@@ -80,6 +80,8 @@ export function httpGet(
         response.on("data", (chunk: string) => {
           data += chunk;
         });
+        response.on("error", reject);
+        response.on("aborted", () => reject(new Error("Response aborted")));
         response.on("end", () => {
           resolve({ statusCode: response.statusCode || 0, body: data });
         });

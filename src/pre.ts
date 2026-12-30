@@ -2,11 +2,13 @@
 
 import { runGitlabPreJobHook } from "./gitlab/pre";
 import { handleFatalError, logWarning } from "./lib/common";
+import { githubHookRuntime } from "./lib/github-hook-runtime";
 import { detectProvider } from "./lib/provider";
-import { runLinuxPreJobHook } from "./linux/pre";
+import { runK8sPreJobHook } from "./linux/k8s/pre";
+import { runManagedPreHook } from "./linux/managed";
 import { runMacOSPreJobHook } from "./macos/pre";
-import { runWindowsPreJobHook } from "./windows/pre";
 import { HookVersion } from "./version";
+import { runVmPreJobHook } from "./vm/pre";
 
 async function main(): Promise<void> {
   console.log("[StepSecurity] pre job-hook"); // marker log
@@ -18,22 +20,18 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (process.platform === "linux") {
-    await runLinuxPreJobHook();
-    return;
+  switch (githubHookRuntime()) {
+    case "vm":
+      return runVmPreJobHook();
+    case "arc":
+      return runK8sPreJobHook();
+    case "codebuild":
+      return runManagedPreHook();
+    case "macos":
+      return runMacOSPreJobHook();
+    default:
+      logWarning(`Unsupported runner platform or environment: ${process.platform}`);
   }
-
-  if (process.platform === "win32") {
-    await runWindowsPreJobHook();
-    return;
-  }
-
-  if (process.platform === "darwin") {
-    await runMacOSPreJobHook();
-    return;
-  }
-
-  logWarning(`Unsupported platform: ${process.platform}`);
 }
 
 main().catch((error: unknown) => {
