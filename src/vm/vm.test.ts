@@ -2,32 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Config } from "../lib/config";
 import { getGithubRunContext } from "../lib/github-context";
-import { jobConfig, normalizeAgentRoot, selectKind, selectVmV2 } from "./context";
+import { jobConfig, normalizeAgentRoot, selectKind } from "./context";
 import { releaseAssetMatches, releaseStrategy } from "./release";
 import { completionSignal } from "./runtime";
 
-test("VM v2 opt-in applies only to Linux and Windows standalone VM modes", () => {
-  assert.equal(selectVmV2(false, "linux", "vm", false), false);
-  assert.equal(selectVmV2(true, "linux", "vm", false), true);
-  assert.equal(selectVmV2(true, "win32", "custom-vm", false), true);
-  assert.equal(selectVmV2(true, "linux", "k8s", false), false);
-  assert.equal(selectVmV2(true, "linux", "vm", true), false);
-  assert.equal(selectVmV2(true, "darwin", "vm", false), false);
+test("selects Alpha by default, Bravo for persistent Linux, and Windows for Windows", () => {
+  assert.equal(selectKind(false, false), "alpha");
+  assert.equal(selectKind(false, true), "bravo");
+  assert.equal(selectKind(true, true), "windows");
 });
 
-test("selects Alpha by default, Bravo for persistent Linux or CodeBuild, Windows for Windows", () => {
-  assert.equal(selectKind(false, false, false), "alpha");
-  assert.equal(selectKind(false, true, false), "bravo");
-  assert.equal(selectKind(false, false, true), "bravo");
-  assert.equal(selectKind(true, true, true), "windows");
-});
-
-test("explicit Linux variant is independent of persistence and does not override Windows or CodeBuild", () => {
-  assert.equal(selectKind(false, true, false, "alpha"), "alpha");
-  assert.equal(selectKind(false, false, false, "bravo"), "bravo");
-  assert.equal(selectKind(false, true, true, "alpha"), "bravo");
-  assert.equal(selectKind(true, false, false, "alpha"), "windows");
-  assert.throws(() => selectKind(false, true, false, "unknown"), /STEP_AGENT_VARIANT must be alpha or bravo/);
+test("explicit Linux variant is independent of persistence and does not override Windows", () => {
+  assert.equal(selectKind(false, true, "alpha"), "alpha");
+  assert.equal(selectKind(false, false, "bravo"), "bravo");
+  assert.equal(selectKind(true, false, "alpha"), "windows");
+  assert.throws(() => selectKind(false, true, "unknown"), /STEP_AGENT_VARIANT must be alpha or bravo/);
 });
 
 test("agent roots must be absolute, dedicated directories", () => {
@@ -68,7 +57,7 @@ test("selects the existing job-end protocol for each runtime", () => {
 });
 
 const vm = {
-  kind: "alpha", custom: false, enterprise: false, owner: "org", attempt: "2",
+  kind: "alpha", custom: false, enterprise: false, owner: "org", attempt: "2", settings: Config.agent, persistent: false,
   ctx: { ...getGithubRunContext(), repo: "repo", runId: "42", job: "build", workflow: "build.yml", workspace: "/work" },
 } as const;
 
@@ -96,5 +85,5 @@ test("agent config carries policy and uses Windows hosted mode, with no Windows 
   });
   assert.equal(bravo.policy_name, "linux-policy");
   assert.equal(bravo.is_github_hosted, false);
-  assert.equal(bravo.is_persistent, Config.agent.persistent);
+  assert.equal(bravo.is_persistent, false);
 });

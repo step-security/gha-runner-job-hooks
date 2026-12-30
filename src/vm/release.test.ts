@@ -4,12 +4,13 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { Config } from "../lib/config";
+import { Config, linuxAgentFiles } from "../lib/config";
+import { getGithubRunContext } from "../lib/github-context";
 import { TargetVersionError } from "../lib/target-version";
 import type { VmJobContext } from "./context";
 import { discardCandidate, installRelease, prepareRelease } from "./release";
 
-const linux = require("../linux/v2") as typeof import("../linux/v2");
+const linux = require("../linux/vm-agent") as typeof import("../linux/vm-agent");
 
 const target = require("../lib/target-version") as typeof import("../lib/target-version");
 const commands = require("./commands") as typeof import("./commands");
@@ -99,10 +100,13 @@ function fixture(
     fs.rmSync(root, { force: true, recursive: true });
     Object.assign(Config.agent, old);
   });
-  const vm = {
-    kind: "alpha", arch: "amd64", root, custom: false, owner: "test-org",
-    files: { ...Config.linux.files, agentBinary: `${root}/agent` },
-  } as VmJobContext;
+  const vm: VmJobContext = {
+    kind: "alpha", arch: "amd64", root, custom: false, owner: "test-org", settings: Config.agent, persistent: false,
+    enterprise: false, ctx: getGithubRunContext(), attempt: "1",
+    config: `${root}/agent.json`, state: join(root, ".step-vm-runtime"),
+    identityFile: join(root, ".step-vm-identity.json"), pidFile: join(root, "agent.pid"),
+    files: linuxAgentFiles(root),
+  };
   const lookup = t.mock.method(target, "fetchTargetVersion", async () => {
     throw lookupError;
   });

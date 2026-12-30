@@ -1,15 +1,14 @@
 import * as fs from "node:fs";
 import { logInfo, logWarning, waitForCondition, waitForFile } from "../lib/common";
-import { Config } from "../lib/config";
 import type { Kind, VmJobContext } from "./context";
 import { cleanupArtifacts, readLogTail, readRuntime, writeJobFile, type Runtime } from "./artifacts";
-import { linuxRunning, signalLinuxJobEnd, startLinux, stopLinux } from "../linux/v2";
-import { signalWindowsJobEnd, startWindows, stopWindows, windowsRunning } from "../windows/v2";
+import { linuxRunning, signalLinuxJobEnd, startLinux, stopLinux } from "../linux/vm-agent";
+import { signalWindowsJobEnd, startWindows, stopWindows, windowsRunning } from "../windows/vm-agent";
 
 export async function startAgent(vm: VmJobContext, correlationId: string): Promise<void> {
   const runtime: Runtime = {
     kind: vm.kind, custom: vm.custom, tag: runtimeTag(correlationId),
-    ...(vm.kind !== "windows" ? { persistent: Config.agent.persistent } : {}),
+    ...(vm.kind !== "windows" ? { persistent: vm.persistent } : {}),
   };
   writeJobFile(vm.state, runtime);
   if (vm.kind === "windows") startWindows(vm);

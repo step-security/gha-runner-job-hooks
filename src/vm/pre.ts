@@ -4,15 +4,16 @@ import { Config } from "../lib/config";
 import { AGENT_LOG_GROUP, printFileGroup } from "../lib/files";
 import { fetchPolicyStoreConfig, fetchWorkflowPolicyCheck, handleBlockedRunPolicyEvaluation, type PolicyStoreConfig } from "../lib/policy";
 import { cleanupSecureRegistry, setupSecureRegistry } from "../lib/secure-registry";
-import { signalWindowsPreJobPolicy } from "../windows/v2";
+import { signalWindowsPreJobPolicy } from "../windows/vm-agent";
 import { cleanupArtifacts, openRoot, writeJobFile } from "./artifacts";
 import { jobConfig, getVmJobContext, type VmJobContext } from "./context";
+import { resolveVmRunnerSettings } from "./identity";
 import { discardCandidate, installRelease, prepareRelease, type Candidate } from "./release";
 import { reconcileRuntime, startAgent } from "./runtime";
 
 export async function runVmPreJobHook(): Promise<void> {
   try {
-    const vm = getVmJobContext();
+    const vm = getVmJobContext(resolveVmRunnerSettings(true));
     const release = await stageAgent(vm);
     try {
       const correlationId = randomUUID();
@@ -29,7 +30,8 @@ export async function runVmPreJobHook(): Promise<void> {
       await configureAndStartAgent(vm, correlationId, config);
       if (vm.kind === "windows") await signalWindowsPreJobPolicy(vm, correlationId);
       await setupSecureRegistry({
-        enabled: secureRegistryEnabled, correlationId, apiKey: Config.agent.apiKey,
+        enabled: secureRegistryEnabled, correlationId, apiKey: vm.settings.apiKey,
+        env: { ...process.env, STEP_CUSTOMER: vm.settings.customer, STEP_SERVER_NAME: vm.settings.serverName },
       });
 
       logInfo("PRE-JOB HOOK: completed successfully");
@@ -51,8 +53,8 @@ async function stageAgent(vm: VmJobContext) {
   let rootOpened = false;
   try {
     const missing: string[] = [];
-    if (!Config.agent.customer.trim()) missing.push("STEP_CUSTOMER");
-    if (!Config.agent.apiKey.trim()) missing.push("STEP_API_KEY");
+    if (!vm.settings.customer) missing.push("STEP_CUSTOMER");
+    if (!vm.settings.apiKey) missing.push("STEP_API_KEY");
     if (missing.length) throw new Error(`Hook settings are missing: ${missing.join(", ")}`);
     rootOpened = openRoot(vm, true);
     return { rootOpened, candidate: await prepareRelease(vm) };
@@ -68,7 +70,7 @@ async function checkPolicy(vm: VmJobContext, correlationId: string, candidate: C
     runId: vm.ctx.runId, runAttempt: vm.attempt, correlationId,
   };
   const noPolicy = { config: null, secureRegistryEnabled: false };
-  if (!Config.agent.apiKey.trim()) return noPolicy;
+  if (!vm.settings.apiKey) return noPolicy;
 
   logInfo("PRE-JOB HOOK: Checking for policy from policy store...");
   if (vm.kind === "windows") {
@@ -78,7 +80,7 @@ async function checkPolicy(vm: VmJobContext, correlationId: string, candidate: C
     return { config: null, secureRegistryEnabled: check.secureRegistryEnabled };
   }
 
-  const result = await fetchPolicyStoreConfig({ ...params, apiKey: Config.agent.apiKey })
+  const result = await fetchPolicyStoreConfig({ ...params, apiKey: vm.settings.apiKey })
     .catch(() => ({ status: "error", runPolicyEvaluation: null } as const));
   cancelBlockedRun(result.runPolicyEvaluation, candidate);
 

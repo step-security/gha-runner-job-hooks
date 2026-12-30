@@ -7,6 +7,14 @@ import type { VmJobContext } from "../vm/context";
 
 type LinuxAgentPaths = Pick<VmJobContext, "root" | "files" | "pidFile">;
 
+export function verifyLegacyLinuxConfig(vm: LinuxAgentPaths): void {
+  if (!fs.existsSync("/run/systemd/system")) throw new Error("No legacy Linux service to verify");
+  const service = legacyService();
+  if (service.executable !== vm.files.agentBinary || service.workingDirectory !== vm.root) {
+    throw new Error("Cannot verify the legacy Linux service and its config");
+  }
+}
+
 export async function prepareLinuxInstall(vm: LinuxAgentPaths): Promise<void> {
   // Migration only: v2 does not use a service to run either Linux agent.
   if (fs.existsSync("/run/systemd/system")) await stopLegacyAgent(vm);
@@ -81,13 +89,14 @@ async function stopLegacyAgent(vm: LinuxAgentPaths): Promise<void> {
 function legacyService() {
   // systemctl show reports LoadState=not-found and ActiveState=inactive
   // for a missing unit. list-unit-files exits 1 in that expected case.
-  const result = command("systemctl", ["show", "--property=LoadState,ActiveState,ExecStart,MainPID", Config.linux.serviceName]);
+  const result = command("systemctl", ["show", "--property=LoadState,ActiveState,ExecStart,MainPID,WorkingDirectory", Config.linux.serviceName]);
   const loadState = /^LoadState=([\w-]+)$/m.exec(result)?.[1];
   const activeState = /^ActiveState=(\w+)$/m.exec(result)?.[1];
   if (!loadState || !activeState) throw new Error("Could not verify Alpha service state");
   return {
     active: activeState !== "inactive" && activeState !== "failed",
     executable: /^ExecStart=\{\s*path=(.*?)\s+;/m.exec(result)?.[1],
+    workingDirectory: /^WorkingDirectory=(.*)$/m.exec(result)?.[1],
     pid: Number(/^MainPID=(\d+)$/m.exec(result)?.[1]) || undefined,
   };
 }

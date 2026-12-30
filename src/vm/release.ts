@@ -6,8 +6,8 @@ import { Config } from "../lib/config";
 import { fetchTargetVersion } from "../lib/target-version";
 import type { Kind, VmJobContext } from "./context";
 import { command } from "./commands";
-import { prepareLinuxInstall } from "../linux/v2";
-import { checkWindowsInstall } from "../windows/v2";
+import { prepareLinuxInstall } from "../linux/vm-agent";
+import { checkWindowsInstall } from "../windows/vm-agent";
 
 export type Candidate = ({ dir: string; binary: string } &
   ({ source: "target"; tag: string } | { source: "archive" | "image" })) | null;
@@ -141,7 +141,7 @@ function bakedArchive(vm: VmJobContext): string {
 
 async function downloadTarget(vm: VmJobContext): Promise<Candidate> {
   const { tag, asset } = await fetchTargetVersion({
-    owner: vm.owner, apiKey: Config.agent.apiKey, arch: vm.arch,
+    owner: vm.owner, apiKey: vm.settings.apiKey, arch: vm.arch,
     os: vm.kind === "windows" ? "windows" : "linux",
     variant: vm.kind === "windows" ? "default" : vm.kind,
   });

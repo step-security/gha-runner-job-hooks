@@ -7,7 +7,7 @@ const artifacts = require("./artifacts") as typeof import("./artifacts");
 const context = require("./context") as typeof import("./context");
 const release = require("./release") as typeof import("./release");
 const runtime = require("./runtime") as typeof import("./runtime");
-const linux = require("../linux/v2") as typeof import("../linux/v2");
+const linux = require("../linux/vm-agent") as typeof import("../linux/vm-agent");
 const policy = require("../lib/policy") as typeof import("../lib/policy");
 const registryCleanup = require("../lib/secure-registry/cleanup") as typeof import("../lib/secure-registry/cleanup");
 const registrySetup = require("../lib/secure-registry/setup") as typeof import("../lib/secure-registry/setup");
@@ -109,8 +109,8 @@ function mockIdentity(t: TestContext, customer: string, apiKey: string, kind = "
   const original = { customer: Config.agent.customer, apiKey: Config.agent.apiKey };
   Object.assign(Config.agent, { customer, apiKey });
   t.after(() => Object.assign(Config.agent, original));
-  t.mock.method(context, "getVmJobContext", () => ({
-    kind, config: "agent.json",
+  t.mock.method(context, "getVmJobContext", (settings: import("./context").VmRunnerSettings) => ({
+    kind, config: "agent.json", settings, persistent: settings.persistent ?? false,
     ...(kind === "windows" ? { owner: "customer::server::org", attempt: "2" } : { owner: "org", attempt: "1" }),
     ctx: { repo: "repo", workflow: "build.yml", runId: "42" },
   }));

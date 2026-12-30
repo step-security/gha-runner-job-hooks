@@ -6,9 +6,10 @@ import { fetchAndAppendSummary } from "../lib/summary";
 import { cleanupArtifacts, openRoot, readJobCorrelation } from "./artifacts";
 import { getVmJobContext, type VmJobContext } from "./context";
 import { finishAgent, runtimeForPost } from "./runtime";
+import { resolveVmRunnerSettings } from "./identity";
 
 export async function runVmPostJobHook(): Promise<void> {
-  const job = getVmJobContext();
+  const job = getVmJobContext(resolveVmRunnerSettings(false));
   if (!openRoot(job, false)) return;
   const correlationId = readJobCorrelation(job);
   if (!correlationId) return;

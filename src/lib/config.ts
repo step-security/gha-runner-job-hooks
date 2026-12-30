@@ -21,6 +21,8 @@ type ParsedBoolean = {
   valid: boolean;
 };
 
+const persistentSetting = parseBooleanEnv(process.env.STEP_AGENT_PERSISTENT);
+
 export const Config = {
   // Optional explicit hook-variant override, applied within the detected
   // platform. "k8s" is Linux-only and ignored on Windows.
@@ -46,12 +48,11 @@ export const Config = {
     // hooks install it from there instead of downloading the latest release.
     baked: readBooleanEnv("STEP_AGENT_BAKED", false),
     autoUpdate: readBooleanEnv("STEP_AGENT_AUTO_UPDATE", false),
-    persistent: readBooleanEnv("STEP_AGENT_PERSISTENT", false),
+    persistent: persistentSetting.valid ? persistentSetting.value : undefined,
     variant: process.env.STEP_AGENT_VARIANT?.trim(),
   },
 
   hooks: {
-    vmV2: readBooleanEnv("STEP_HOOK_V2", false),
     retry: {
       timeoutMs: readPositiveIntegerEnv(
         "STEP_HOOK_CONNECT_TIMEOUT_MS",

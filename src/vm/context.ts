@@ -1,55 +1,60 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { Config, linuxAgentFiles, windowsAgentFiles, windowsAgentRuntimeRoot } from "../lib/config";
 import { getGithubRunContext, getScopedOwner, isGHES } from "../lib/github-context";
 import type { PolicyStoreConfig } from "../lib/policy";
-import { isCodeBuild } from "../linux/runtime";
 
 export type Kind = "alpha" | "bravo" | "windows";
 
-export function useVmV2(): boolean {
-  const windows = process.platform === "win32";
-  return selectVmV2(Config.hooks.vmV2, process.platform, Config.hookMode,
-    Config.hooks.vmV2 && isKubernetes(windows));
-}
+export type VmRunnerSettings = Readonly<{
+  customer: string;
+  apiKey: string;
+  serverName: string;
+  persistent?: boolean;
+}>;
 
-export function getVmJobContext() {
-  const windows = process.platform === "win32";
-  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" && !windows ? "arm64" : null;
-  if (!arch) throw new Error(`Unsupported VM v2 architecture: ${process.arch}`);
+export function getVmPaths(windows = process.platform === "win32") {
   const paths = windows ? path.win32 : path.posix;
   const root = normalizeAgentRoot(windows ? Config.windows.root : Config.linux.root, windows);
   const files = windows ? windowsAgentFiles(root, windowsAgentRuntimeRoot) : linuxAgentFiles(root);
-  const kind = selectKind(windows, Config.agent.persistent, isCodeBuild(), Config.agent.variant);
+  return {
+    root, files,
+    config: "agentConfig" in files ? files.agentConfig : files.agentJson,
+    state: paths.join(root, ".step-vm-runtime"),
+    identityFile: paths.join(root, ".step-vm-identity.json"),
+    pidFile: paths.join(root, "agent.pid"),
+  } as const;
+}
 
+export function getVmJobContext(settings: VmRunnerSettings = Config.agent) {
+  const windows = process.platform === "win32";
+  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" && !windows ? "arm64" : null;
+  if (!arch) throw new Error(`Unsupported VM v2 architecture: ${process.arch}`);
+  const persistent = settings.persistent ?? false;
+  const kind = selectKind(windows, persistent, Config.agent.variant);
   const ctx = getGithubRunContext();
   const enterprise = isGHES();
-  const owner = getScopedOwner(ctx.owner, Config.agent.customer, Config.agent.serverName);
+  const owner = getScopedOwner(ctx.owner, settings.customer, settings.serverName);
   const attempt = process.env.GITHUB_RUN_ATTEMPT || "";
   if (!owner || !ctx.owner || !ctx.repo || !ctx.workflow || !ctx.job || !ctx.runId || !attempt) {
     throw new Error("Required GitHub job context is missing");
   }
   return {
-    kind, arch, enterprise, root, files, owner, ctx, attempt,
+    ...getVmPaths(windows), kind, arch, enterprise, settings, persistent, owner, ctx, attempt,
     custom: Config.hookMode === "custom-vm",
-    config: "agentConfig" in files ? files.agentConfig : files.agentJson,
-    state: paths.join(root, ".step-vm-runtime"),
-    pidFile: paths.join(root, "agent.pid"),
   } as const;
 }
 
 export type VmJobContext = ReturnType<typeof getVmJobContext>;
 
-export function selectKind(windows: boolean, persistent: boolean, codeBuild: boolean, variant?: string): Kind {
+export function selectKind(windows: boolean, persistent: boolean, variant?: string): Kind {
   if (windows) return "windows";
-  if (codeBuild) return "bravo";
   if (!variant) return persistent ? "bravo" : "alpha";
   if (variant === "alpha" || variant === "bravo") return variant;
   throw new Error("STEP_AGENT_VARIANT must be alpha or bravo");
 }
 
 export function jobConfig(
-  vm: Pick<VmJobContext, "kind" | "custom" | "enterprise" | "owner" | "ctx" | "attempt">,
+  vm: Pick<VmJobContext, "kind" | "custom" | "enterprise" | "settings" | "persistent" | "owner" | "ctx" | "attempt">,
   correlationId: string,
   policy: PolicyStoreConfig | null,
 ) {
@@ -69,24 +74,19 @@ export function jobConfig(
     correlation_id: correlationId,
     working_directory: vm.ctx.workspace,
     runner_work_directory: vm.ctx.workspace,
-    customer: Config.agent.customer,
-    ...(vm.enterprise ? { server_name: Config.agent.serverName, is_ghes: true } : {}),
-    api_key: Config.agent.apiKey,
+    customer: vm.settings.customer,
+    ...(vm.enterprise ? { server_name: vm.settings.serverName, is_ghes: true } : {}),
+    api_key: vm.settings.apiKey,
     api_url: Config.api.baseUrl,
     telemetry_url: Config.api.telemetryUrl,
     is_github_hosted: hosted,
     private: process.env.GITHUB_REPOSITORY_VISIBILITY === "private",
-    ...(vm.kind !== "windows" ? { is_persistent: Config.agent.persistent } : {}),
+    ...(vm.kind !== "windows" ? { is_persistent: vm.persistent } : {}),
     ...(policy?.policyName ? { policy_name: policy.policyName } : {}),
     egress_policy: policy?.egressPolicy || "audit",
     allowed_endpoints: allowed,
     denied_endpoints: policy?.deniedEndpoints ?? "",
   };
-}
-
-export function selectVmV2(enabled: boolean, platform: string, mode: string, kubernetes: boolean): boolean {
-  return enabled && !kubernetes && (platform === "linux" || platform === "win32") &&
-    (mode === "vm" || mode === "custom-vm");
 }
 
 export function normalizeAgentRoot(input: string, windows: boolean): string {
@@ -102,11 +102,4 @@ export function normalizeAgentRoot(input: string, windows: boolean): string {
     throw new Error(`${setting} contains an invalid path component`);
   }
   return root;
-}
-
-function isKubernetes(windows: boolean): boolean {
-  return Boolean(process.env.KUBERNETES_SERVICE_HOST ||
-    process.env.GITHUB_ACTIONS_RUNNER_EXTRA_USER_AGENT?.includes("actions-runner-controller/") ||
-    (!windows && (fs.existsSync("/var/run/secrets/kubernetes.io/serviceaccount/token") ||
-      (process.env.KUBERNETES_PORT !== undefined && fs.existsSync("/__w")))));
 }

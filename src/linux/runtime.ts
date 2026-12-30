@@ -22,7 +22,7 @@ function isARCRunner(): boolean {
   return isSecondaryPod();
 }
 
-function isRunningInKubernetes(): boolean {
+export function isRunningInKubernetes(): boolean {
   if (
     Boolean(process.env.KUBERNETES_SERVICE_HOST) ||
     fs.existsSync(SERVICE_ACCOUNT_TOKEN_PATH)

@@ -2,12 +2,12 @@
 
 import { runGitlabPostJobHook } from "./gitlab/post";
 import { handleFatalError, logWarning } from "./lib/common";
+import { githubHookRuntime } from "./lib/github-hook-runtime";
 import { detectProvider } from "./lib/provider";
-import { runLinuxPostJobHook } from "./linux/post";
+import { runK8sPostJobHook } from "./linux/k8s/post";
+import { runManagedPostHook } from "./linux/managed";
 import { runMacOSPostJobHook } from "./macos/post";
-import { runWindowsPostJobHook } from "./windows/post";
 import { HookVersion } from "./version";
-import { useVmV2 } from "./vm/context";
 import { runVmPostJobHook } from "./vm/post";
 
 async function main(): Promise<void> {
@@ -19,27 +19,18 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (useVmV2()) {
-    await runVmPostJobHook();
-    return;
+  switch (githubHookRuntime()) {
+    case "vm":
+      return runVmPostJobHook();
+    case "arc":
+      return runK8sPostJobHook();
+    case "codebuild":
+      return runManagedPostHook();
+    case "macos":
+      return runMacOSPostJobHook();
+    default:
+      logWarning(`Unsupported runner platform or environment: ${process.platform}`);
   }
-
-  if (process.platform === "linux") {
-    await runLinuxPostJobHook();
-    return;
-  }
-
-  if (process.platform === "win32") {
-    await runWindowsPostJobHook();
-    return;
-  }
-
-  if (process.platform === "darwin") {
-    await runMacOSPostJobHook();
-    return;
-  }
-
-  logWarning(`Unsupported platform: ${process.platform}`);
 }
 
 main().catch((error: unknown) => {

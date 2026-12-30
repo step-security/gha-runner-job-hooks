@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Config } from "../lib/config";
-import { linuxRunning, prepareLinuxInstall, startLinux, stopLinux } from "./v2";
+import { linuxRunning, prepareLinuxInstall, startLinux, stopLinux } from "./vm-agent";
 
 const commands = require("../vm/commands") as typeof import("../vm/commands");
 const common = require("../lib/common") as typeof import("../lib/common");

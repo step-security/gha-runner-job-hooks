@@ -8,6 +8,17 @@ import { prejobPolicySignal } from "./scope";
 
 const { serviceName } = Config.windows;
 
+type WindowsInstall = Pick<VmJobContext, "files" | "config">;
+
+export function verifyLegacyWindowsConfig(vm: WindowsInstall): void {
+  const current = service(serviceName);
+  const args = current?.PathName.trim().match(/^(?:"[^"]+"|[^\s]+)\s+--config\s+(?:"([^"]+)"|([^\s]+))$/i);
+  if (!current || current.State !== "Stopped" || !matches(vm, current) ||
+      (args?.[1] ?? args?.[2])?.toLowerCase() !== vm.config.toLowerCase()) {
+    throw new Error("Cannot verify a stopped legacy Windows service and its config");
+  }
+}
+
 export function checkWindowsInstall(vm: VmJobContext): void {
   const current = service(serviceName);
   if (current && (!matches(vm, current) || current.State !== "Stopped")) {
@@ -74,7 +85,7 @@ function service(name: string): Service | null {
   return JSON.parse(value.trim()) as Service | null;
 }
 
-function matches(vm: VmJobContext, target: Service): boolean {
+function matches(vm: WindowsInstall, target: Service): boolean {
   const exe = /^"([^"]+)"|^([^\s]+)/.exec(target.PathName.trim());
   return (exe?.[1] ?? exe?.[2])?.toLowerCase() === vm.files.agentBinary.toLowerCase();
 }
