@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# StepSecurity agent-core: Buildkite `environment` hook.
+#
+# Runs before checkout. It tells the agent that a job is starting and waits
+# for the agent's readiness answer for *this* job (30 attempts x 300 ms, as
+# the managed GitHub hooks do), so that the job's policy is in place before
+# the clone.
+#
+# The job context is delivered as a marker *file*,
+# <agent dir>/markers/step_policy_jobstart.<key>.json (a 1733 drop
+# directory the agent creates and polls every 500 ms). There is no other
+# way to signal the agent: the exec-argument marker of earlier releases is
+# gone (DECISIONS.md #60; the tracer keeps 512 bytes of argv, and nothing
+# keyed fits). <key> is BUILDKITE_JOB_ID sanitised to [A-Za-z0-9_.-] and
+# capped at 128 bytes, exactly as the agent sanitises it (signal.SanitizeKey).
+#
+# The answer is the per-job file <agent dir>/status/<key>.status, written by
+# the agent (root) in a 0711 directory the job can read but not write or
+# list (design note §5): `Initialized` releases the hook; `Failed: <reason>`
+# is printed and the hook continues (fail-open) or fails the job
+# (fail-closed) at once. Only this job's file counts: another job's
+# readiness can never release this one. The previous agent's single file
+# <agent dir>/agent.status (before the per-job protocol) is no longer read.
+# The hook never removes any status file: the agent owns them. The marker
+# names the hook protocol it speaks (`protocol`, 2 since P4); the agent logs
+# a mismatch at the first job and goes on (the files are compatible).
+#
+# Buildkite *sources* this hook into the bootstrap shell, so:
+#   - no `set -e` (it would leak into the job),
+#   - everything lives in a function and all helpers are unset afterwards,
+#   - nothing new is exported.
+#
+# Chaining: if the host already has an environment hook, append
+#   source /etc/buildkite-agent/hooks/stepsecurity/environment
+# to it (the install instructions do that); this file does not assume it is alone.
+#
+# Settings are read from hook.conf next to this file, never from the job's
+# environment: a pipeline's `env:` block must not be able to switch the hook
+# off or point it elsewhere. hook.conf is honoured only when the user running
+# the job can write neither the file nor its directory. The hook runs every
+# command on a fixed PATH, never the job's; the text tools that shape the key
+# (tr, head) run with LC_ALL=C. One KEY=value per line:
+#   STEPSECURITY_AGENT_DIR          agent working directory (default /home/agent)
+#   STEPSECURITY_FAIL_CLOSED        true to fail the job when the agent is not ready (default false)
+#   STEPSECURITY_WAIT_ATTEMPTS      readiness poll attempts (default 30)
+#   STEPSECURITY_WAIT_INTERVAL_MS   poll interval in ms (default 300)
+#   STEPSECURITY_HOOK_DISABLED      true to skip the hook entirely
+#   STEPSECURITY_NO_JQ              true to force the no-jq JSON fallback (testing only)
+#
+# Return codes of the function: 0 continue, 1 could not signal (continue),
+# 2 fail the job (fail-closed).
+
+stepsecurity_environment_hook() {
+  # The job controls its environment, PATH included. Everything this hook
+  # runs is looked up on a fixed PATH; `local` restores the job's PATH when
+  # the function returns.
+  local PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  local agent_dir="/home/agent" fail_closed="false" attempts="30" interval_ms="300" hook_disabled="false" no_jq="false"
+  local hook_dir conf conf_key conf_val
+  case "${BASH_SOURCE[0]}" in
+    */*) hook_dir="${BASH_SOURCE[0]%/*}" ;;
+    *) hook_dir="." ;;
+  esac
+  conf="${hook_dir}/hook.conf"
+  if [ ! -f "$conf" ]; then
+    echo "[stepsecurity] no hook.conf next to the hook (${conf}); using built-in defaults"
+  elif [ "${EUID:-}" != "0" ] && { [ -w "$conf" ] || [ -w "$hook_dir" ]; }; then
+    echo "[stepsecurity] ignoring ${conf}: the job user can modify it"
+  else
+    while IFS='=' read -r conf_key conf_val || [ -n "$conf_key" ]; do
+      case "$conf_key" in
+        STEPSECURITY_AGENT_DIR) agent_dir="$conf_val" ;;
+        STEPSECURITY_FAIL_CLOSED) fail_closed="$conf_val" ;;
+        STEPSECURITY_WAIT_ATTEMPTS) attempts="$conf_val" ;;
+        STEPSECURITY_WAIT_INTERVAL_MS) interval_ms="$conf_val" ;;
+        STEPSECURITY_HOOK_DISABLED) hook_disabled="$conf_val" ;;
+        STEPSECURITY_NO_JQ) no_jq="$conf_val" ;;
+      esac
+    done < "$conf"
+  fi
+
+  if [ "$hook_disabled" = "true" ]; then
+    return 0
+  fi
+
+  local marker_dir="${agent_dir}/markers"
+  # The job key: BUILDKITE_JOB_ID sanitised byte by byte in the C locale and
+  # capped at 128 bytes, the same as the agent's signal.SanitizeKey (CONTRACT.md
+  # §2). It is only ever used between a fixed prefix and a fixed suffix.
+  local job_key; job_key="$(printf '%s' "${BUILDKITE_JOB_ID:-}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_' | LC_ALL=C head -c 128)"
+  if [ -z "$job_key" ]; then
+    echo "[stepsecurity] BUILDKITE_JOB_ID is empty; cannot signal this job"
+    if [ "$fail_closed" = "true" ]; then return 2; fi
+    echo "[stepsecurity] continuing (fail-open); set STEPSECURITY_FAIL_CLOSED=true in hook.conf to fail the job instead"
+    return 1
+  fi
+  local marker_file="${marker_dir}/step_policy_jobstart.${job_key}.json"
+  # the per-job answer (design note §5)
+  local status_dir="${agent_dir}/status"
+  local job_status="${status_dir}/${job_key}.status"
+  local json="" i=0 ready=0 failed="" content="" v
+
+  # Variables forwarded to the agent (CONTRACT.md §1). The agent strips
+  # credentials embedded in BUILDKITE_REPO before using it.
+  local vars="BUILDKITE_JOB_ID BUILDKITE_BUILD_ID BUILDKITE_BUILD_NUMBER BUILDKITE_BUILD_URL \
+BUILDKITE_ORGANIZATION_SLUG BUILDKITE_PIPELINE_SLUG BUILDKITE_PIPELINE_ID BUILDKITE_STEP_KEY \
+BUILDKITE_LABEL BUILDKITE_RETRY_COUNT BUILDKITE_PARALLEL_JOB BUILDKITE_AGENT_ID BUILDKITE_AGENT_NAME \
+BUILDKITE_AGENT_META_DATA_QUEUE BUILDKITE_REPO BUILDKITE_BRANCH BUILDKITE_COMMIT BUILDKITE_PULL_REQUEST \
+BUILDKITE_ORGANIZATION_ID BUILDKITE_STEP_ID BUILDKITE_CLUSTER_ID BUILDKITE_PARALLEL_JOB_COUNT BUILDKITE_COMMIT_RESOLVED \
+BUILDKITE_COMPUTE_TYPE BUILDKITE_REBUILT_FROM_BUILD_ID"
+
+  if [ "$no_jq" != "true" ] && command -v jq >/dev/null 2>&1; then
+    # Only the names go on jq's command line; jq reads the values from its
+    # environment ($ENV). A command line is readable by every local user
+    # while the process runs, and BUILDKITE_REPO can carry a token.
+    json="$(jq -nc '{provider:"buildkite", protocol:2, env:($ARGS.positional | map({key:., value:($ENV[.] // "")}) | from_entries)}' --args $vars 2>/dev/null)" || json=""
+  fi
+  if [ -z "$json" ]; then
+    # Without jq, or with one too old for $ENV: minimal JSON string escaping.
+    json='{"provider":"buildkite","protocol":2,"env":{'
+    local first=1 val
+    for v in $vars; do
+      val="${!v:-}"
+      val="${val//\\/\\\\}"
+      val="${val//\"/\\\"}"
+      val="${val//$'\n'/\\n}"
+      val="${val//$'\r'/\\r}"
+      val="${val//$'\t'/\\t}"
+      # any other control character would make the marker invalid JSON
+      val="${val//[[:cntrl:]]/}"
+      if [ "$first" -eq 1 ]; then first=0; else json="${json},"; fi
+      json="${json}\"${v}\":\"${val}\""
+    done
+    json="${json}}}"
+  fi
+
+  # Write-then-rename so the agent never reads a partial file. The marker
+  # file is the only way to signal the agent (no exec-marker fallback, #60).
+  if [ -d "$marker_dir" ] && [ -w "$marker_dir" ] \
+     && printf '%s' "$json" > "${marker_file}.$$" 2>/dev/null \
+     && mv -f "${marker_file}.$$" "$marker_file" 2>/dev/null; then
+    echo "[stepsecurity] jobstart marker file written (${#json} bytes)"
+  else
+    rm -f "${marker_file}.$$" 2>/dev/null || true
+    echo "[stepsecurity] could not write ${marker_file}; the agent will not see this job"
+    if [ "$fail_closed" = "true" ]; then return 2; fi
+    echo "[stepsecurity] continuing (fail-open); set STEPSECURITY_FAIL_CLOSED=true in hook.conf to fail the job instead"
+    return 1
+  fi
+
+  echo "[stepsecurity] waiting for ${job_status} (${attempts} x ${interval_ms}ms)"
+  while [ "$i" -lt "$attempts" ]; do
+    if [ -f "$job_status" ]; then
+      # the agent writes exactly `Initialized` or `Failed: <reason>`
+      content="$(LC_ALL=C head -c 200 "$job_status" 2>/dev/null)"
+      case "$content" in
+        Initialized) ready=1 ;;
+        Failed:*) failed="$content" ;;
+        *) failed="unexpected status file content: ${content}" ;;
+      esac
+      break
+    fi
+    sleep "$(awk "BEGIN { printf \"%.3f\", ${interval_ms}/1000 }")" 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+
+  if [ "$ready" -eq 1 ]; then
+    echo "[stepsecurity] agent initialized for job ${job_key}"
+    return 0
+  fi
+  # The agent log is deliberately not printed here: it is shared by every job
+  # on the host and is readable by root only. The job's own lines are printed
+  # by the pre-exit hook at job end.
+  if [ -n "$failed" ]; then
+    echo "[stepsecurity] agent refused this job: ${failed}"
+  else
+    echo "[stepsecurity] agent did not initialize within $((attempts * interval_ms)) ms"
+  fi
+  if [ "$fail_closed" = "true" ]; then
+    return 2
+  fi
+  echo "[stepsecurity] continuing (fail-open); set STEPSECURITY_FAIL_CLOSED=true in hook.conf to fail the job instead"
+  return 0
+}
+
+# Called inside `if` so that a host hook running with `set -e` cannot be
+# aborted by this function's return code or by a failing command inside it.
+if stepsecurity_environment_hook; then
+  stepsecurity_hook_rc=0
+else
+  stepsecurity_hook_rc=$?
+fi
+unset -f stepsecurity_environment_hook
+if [ "$stepsecurity_hook_rc" -eq 2 ]; then
+  unset stepsecurity_hook_rc
+  echo "[stepsecurity] failing job: fail-closed is set in hook.conf"
+  exit 1
+fi
+unset stepsecurity_hook_rc

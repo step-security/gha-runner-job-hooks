@@ -43,4 +43,7 @@ jobs:
             --generate-notes \
             dist/pre.js#pre.js \
             dist/post.js#post.js \
-            dist/checksums.txt#checksums.txt
+            dist/checksums.txt#checksums.txt \
+            dist/buildkite-environment#buildkite-environment \
+            dist/buildkite-pre-exit#buildkite-pre-exit \
+            dist/buildkite-checksums.txt#buildkite-checksums.txt

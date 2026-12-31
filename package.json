@@ -2,12 +2,14 @@
   "name": "gha-runner-job-hooks",
   "private": true,
   "scripts": {
-    "build": "npm run pre && npm run post && npm run checksums",
+    "build": "npm run pre && npm run post && npm run buildkite && npm run checksums",
+    "buildkite": "mkdir -p dist && cp buildkite/environment dist/buildkite-environment && cp buildkite/pre-exit dist/buildkite-pre-exit && cd dist && shasum -a 256 buildkite-environment buildkite-pre-exit > buildkite-checksums.txt",
     "checksums": "cd dist && shasum -a 256 pre.js post.js > checksums.txt",
     "pre": "mkdir -p dist && ncc build src/pre.ts --no-source-map-register -m -o dist/pre && mv dist/pre/index.js dist/pre.js && rmdir dist/pre",
     "post": "mkdir -p dist && ncc build src/post.ts --no-source-map-register -m -o dist/post && mv dist/post/index.js dist/post.js && rmdir dist/post",
     "typecheck": "tsc --noEmit",
-    "test": "rm -rf .test-build && tsc --outDir .test-build --sourceMap false --module commonjs && node --test \".test-build/src/**/*.test.js\""
+    "test": "rm -rf .test-build && tsc --outDir .test-build --sourceMap false --module commonjs && node --test \".test-build/src/**/*.test.js\"",
+    "test:buildkite": "bash buildkite/hooks_test.sh"
   },
   "devDependencies": {
     "@types/node": "26.1.0",

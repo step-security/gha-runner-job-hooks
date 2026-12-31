@@ -219,6 +219,21 @@ sudo --preserve-env="$vars" env node "${PRE_JS}"
 The wrapper exits successfully after hook errors. A blocking workflow run policy
 can still cancel the job by terminating the runner worker.
 
+## Buildkite hooks
+
+`buildkite/environment` and `buildkite/pre-exit` are the Harden-Runner hooks for Buildkite agents: plain bash, run by
+`buildkite-agent` before checkout and after the last step. They tell the Harden-Runner agent on the host when a job starts
+and ends through files under the agent directory named in `hook.conf`, and fail open unless `STEPSECURITY_FAIL_CLOSED=true`.
+Each release publishes them as `buildkite-environment`, `buildkite-pre-exit` and `buildkite-checksums.txt`; the Buildkite
+installation page in the StepSecurity console downloads and verifies them. The Buildkite checksums stay in their own file
+because the GitHub VM installers verify `checksums.txt` whole.
+
+```bash
+npm run test:buildkite
+```
+
+The tests need bash, jq and coreutils, and simulate the agent with files; no agent or Buildkite install is required.
+
 ## Development
 
 ```bash
@@ -228,4 +243,5 @@ npm test
 npm run build
 ```
 
-The build produces `dist/pre.js`, `dist/post.js`, and `dist/checksums.txt`.
+The build produces `dist/pre.js`, `dist/post.js` and `dist/checksums.txt`, plus the Buildkite assets
+`dist/buildkite-environment`, `dist/buildkite-pre-exit` and `dist/buildkite-checksums.txt`.

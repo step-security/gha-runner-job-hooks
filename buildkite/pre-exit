@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# StepSecurity agent-core: Buildkite `pre-exit` hook.
+#
+# Always runs at the end of a job (even after failures). It tells the agent
+# that the job ended through the marker file
+# <agent dir>/markers/step_policy_jobend.<key>.json ({"commit","exit_status"};
+# the only way, DECISIONS.md #60: there is no exec-marker fallback), waits a
+# few seconds for the agent's per-job done file <agent dir>/status/<key>.done
+# (so the raw event upload finishes before the instance can be torn down) and
+# then prints the agent's lines for this job, <agent dir>/status/<key>.log,
+# into the build log under a Buildkite group header (DECISIONS.md #63, #64):
+#
+#   --- StepSecurity agent log for job <key>
+#   [stepsecurity-agent] <line>
+#   ...
+#
+# The lines are the job's story (start, registration, policy, end) and its
+# blocked or dropped requests; the agent escapes every control character
+# before writing the file, and this hook prints the file as it is, one fixed
+# prefix per line, so no line of it can open a group or hide another line.
+# <key> is BUILDKITE_JOB_ID sanitised as in the environment hook. Only this
+# job's files count; the previous agent's single done.json (before the
+# per-job protocol) is no longer read.
+#
+# This hook never fails the job. Buildkite sources it, so no `set -e` and no
+# leaked variables.
+#
+# Settings are read from hook.conf next to this file, never from the job's
+# environment (see the environment hook), and runs every command on a fixed
+# PATH, never the job's; the text tools that shape the key and the block
+# (tr, head, sed) run with LC_ALL=C. One KEY=value per line:
+#   STEPSECURITY_AGENT_DIR          agent working directory (default /home/agent)
+#   STEPSECURITY_DONE_WAIT_SECONDS  seconds to wait for the done file (default 5, 0 to skip the wait and the log)
+#   STEPSECURITY_HOOK_DISABLED      true to skip the hook entirely
+
+stepsecurity_pre_exit_hook() {
+  # The job controls its environment, PATH included. Everything this hook
+  # runs is looked up on a fixed PATH; `local` restores the job's PATH when
+  # the function returns.
+  local PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  local agent_dir="/home/agent" wait_s="5" hook_disabled="false"
+  local hook_dir conf conf_key conf_val
+  case "${BASH_SOURCE[0]}" in
+    */*) hook_dir="${BASH_SOURCE[0]%/*}" ;;
+    *) hook_dir="." ;;
+  esac
+  conf="${hook_dir}/hook.conf"
+  if [ ! -f "$conf" ]; then
+    echo "[stepsecurity] no hook.conf next to the hook (${conf}); using built-in defaults"
+  elif [ "${EUID:-}" != "0" ] && { [ -w "$conf" ] || [ -w "$hook_dir" ]; }; then
+    echo "[stepsecurity] ignoring ${conf}: the job user can modify it"
+  else
+    while IFS='=' read -r conf_key conf_val || [ -n "$conf_key" ]; do
+      case "$conf_key" in
+        STEPSECURITY_AGENT_DIR) agent_dir="$conf_val" ;;
+        STEPSECURITY_DONE_WAIT_SECONDS) wait_s="$conf_val" ;;
+        STEPSECURITY_HOOK_DISABLED) hook_disabled="$conf_val" ;;
+      esac
+    done < "$conf"
+  fi
+
+  if [ "$hook_disabled" = "true" ]; then
+    return 0
+  fi
+
+  local marker_dir="${agent_dir}/markers"
+  # the same key as the environment hook: sanitised in the C locale, 128 bytes
+  local job_key; job_key="$(printf '%s' "${BUILDKITE_JOB_ID:-}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_' | LC_ALL=C head -c 128)"
+  if [ -z "$job_key" ]; then
+    echo "[stepsecurity] BUILDKITE_JOB_ID is empty; job end not signalled"
+    return 0
+  fi
+  local marker_file="${marker_dir}/step_policy_jobend.${job_key}.json"
+  # per-job done and log files written by the agent (design note §5)
+  local status_dir="${agent_dir}/status"
+  local job_done="${status_dir}/${job_key}.done"
+  local job_log="${status_dir}/${job_key}.log"
+  local commit="" status="" payload="" i=0
+
+  commit="${BUILDKITE_COMMIT:-}"
+  status="${BUILDKITE_COMMAND_EXIT_STATUS:-}"
+  commit="${commit//\\/\\\\}"; commit="${commit//\"/\\\"}"
+  status="${status//\\/\\\\}"; status="${status//\"/\\\"}"
+  payload="$(printf '{"commit":"%s","exit_status":"%s"}' "$commit" "$status")"
+
+  if [ -d "$marker_dir" ] && [ -w "$marker_dir" ] \
+     && printf '%s' "$payload" > "${marker_file}.$$" 2>/dev/null \
+     && mv -f "${marker_file}.$$" "$marker_file" 2>/dev/null; then
+    echo "[stepsecurity] jobend marker file written"
+  else
+    rm -f "${marker_file}.$$" 2>/dev/null || true
+    echo "[stepsecurity] could not write ${marker_file}; job end not signalled"
+    return 0
+  fi
+
+  if [ "$wait_s" -gt 0 ] 2>/dev/null; then
+    # one poll a second, as the previous hook (owner's answer of 2026-11-17)
+    while [ "$i" -lt "$wait_s" ]; do
+      if [ -f "$job_done" ]; then
+        echo "[stepsecurity] job end acknowledged: $(LC_ALL=C head -c 200 "$job_done" 2>/dev/null)"
+        # The job's own agent lines (DECISIONS.md #63, #64), printed as they
+        # are: the agent escaped them, and the prefix keeps a line that
+        # starts with +++, --- or ~~~ from opening a Buildkite group.
+        if [ ! -e "$job_log" ]; then
+          echo "[stepsecurity] no agent log file for this job (${job_log})"
+        elif [ ! -r "$job_log" ]; then
+          echo "[stepsecurity] cannot read ${job_log} (owned by another user?); agent log not printed"
+        else
+          echo "--- StepSecurity agent log for job ${job_key}"
+          LC_ALL=C sed 's/^/[stepsecurity-agent] /' "$job_log" 2>/dev/null || true
+        fi
+        return 0
+      fi
+      sleep 1
+      i=$((i + 1))
+    done
+    echo "[stepsecurity] ${job_done} not found after ${wait_s}s (continuing)"
+  fi
+  return 0
+}
+
+stepsecurity_pre_exit_hook || true
+unset -f stepsecurity_pre_exit_hook
